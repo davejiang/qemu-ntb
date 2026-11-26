@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * ntb_hw_qntb: Linux NTB hardware driver for the qntb virtual NTB device.
+ *
+ * Register model: docs/SPEC.md (v0.3). The DMA engine lives in qntb_dma.c.
+ * The device model runs in user space (ntbd), so every value read from the
+ * device is validated before use.
+ */
+#include <linux/bitops.h>
+#include <linux/delay.h>
+#include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/module.h>
+#include <linux/ntb.h>
+#include <linux/log2.h>
+#include <linux/pci.h>
+#include <linux/sizes.h>
+
+#include "qntb.h"
+
+/*
+ * BAR writes are posted (SPEC §4). A read that returns MAGIC guarantees that
+ * all earlier writes from this function have taken effect, including their
+ * effect on the peer. Called only from process context.
+ *
+ * If the device does not answer, we can no longer prove that it stopped
+ * using memory that clients are about to free. Disable bus mastering (a
+ * non-posted config write, so the device sees it before we return) and mark
+ * the device dead so later calls fail fast.
+ */
+void qntb_mark_dead(struct qntb_dev *q)
+{
+	if (xchg(&q->dead, 1))
+		return;
+	/* Config write: non-posted, the device has seen it when we return. */
+	pci_clear_master(q->ntb.pdev);
+	dev_err(&q->ntb.pdev->dev,
+		"device stopped responding; bus mastering disabled\n");
+	/* Callers may hold DMA channel locks: notify from a work item. */
+	schedule_work(&q->dead_work);
+}
+
+static void qntb_dead_work(struct work_struct *work)
+{
+	struct qntb_dev *q = container_of(work, struct qntb_dev, dead_work);
+
+	ntb_link_event(&q->ntb);	/* link_is_up() now reports down */
+	qntb_dma_event(q);		/* abort descriptors that can't finish */
+}
+
+int qntb_barrier(struct qntb_dev *q)
+{
+	int i;
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	for (i = 0; i < 3; i++) {
+		if (qr(q, QNTB_REG_MAGIC) == QNTB_MAGIC)
+			return 0;
+		msleep(20);
+	}
+	qntb_mark_dead(q);
+	return -ENODEV;
+}
+
+/* Same as qntb_barrier() for atomic context. Returns true on success. */
+bool qntb_barrier_atomic(struct qntb_dev *q)
+{
+	int i;
+
+	if (READ_ONCE(q->dead))
+		return false;
+	for (i = 0; i < 3; i++) {
+		if (qr(q, QNTB_REG_MAGIC) == QNTB_MAGIC)
+			return true;
+		udelay(20);
+	}
+	qntb_mark_dead(q);
+	return false;
+}
+
+/* ---- link ------------------------------------------------------------ */
+
+static u64 qntb_link_is_up(struct ntb_dev *ntb, enum ntb_speed *speed,
+			   enum ntb_width *width)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+	u32 st = READ_ONCE(q->dead) || READ_ONCE(q->force_link_down) ?
+		 0 : qr(q, QNTB_REG_LINK_STATUS);
+
+	if (st == ~0U || !(st & QNTB_LINK_UP)) {
+		if (speed)
+			*speed = NTB_SPEED_NONE;
+		if (width)
+			*width = NTB_WIDTH_NONE;
+		return 0;
+	}
+	if (speed)
+		*speed = (st & QNTB_LINK_SPEED_MASK) >> QNTB_LINK_SPEED_SHIFT;
+	if (width)
+		*width = (st & QNTB_LINK_WIDTH_MASK) >> QNTB_LINK_WIDTH_SHIFT;
+	return 1;	/* exactly 1: ntb_transport compares with == 1 */
+}
+
+static int qntb_link_enable(struct ntb_dev *ntb, enum ntb_speed max_speed,
+			    enum ntb_width max_width)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw(q, QNTB_REG_LINK_CTRL, QNTB_LINK_ENABLE);
+	return 0;
+}
+
+static int qntb_link_disable(struct ntb_dev *ntb)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw(q, QNTB_REG_LINK_CTRL, 0);
+	return qntb_barrier(q);
+}
+
+/* ---- memory windows -------------------------------------------------- */
+
+static int qntb_mw_count(struct ntb_dev *ntb, int pidx)
+{
+	if (pidx != NTB_DEF_PEER_IDX)
+		return -EINVAL;
+	return ntb_qdev(ntb)->mw_count;
+}
+
+static int qntb_mw_get_align(struct ntb_dev *ntb, int pidx, int widx,
+			     resource_size_t *addr_align,
+			     resource_size_t *size_align,
+			     resource_size_t *size_max)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (pidx != NTB_DEF_PEER_IDX || widx < 0 || widx >= q->mw_count)
+		return -EINVAL;
+	if (addr_align)
+		*addr_align = q->mw[widx].addr_align;
+	if (size_align)
+		*size_align = q->mw[widx].size_align;
+	if (size_max)
+		*size_max = q->mw[widx].size;
+	return 0;
+}
+
+static int qntb_mw_clear_trans(struct ntb_dev *ntb, int pidx, int widx)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (pidx != NTB_DEF_PEER_IDX || widx < 0 || widx >= q->mw_count)
+		return -EINVAL;
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_CTRL), 0);
+	/* Callers free the buffer right after we return (SPEC §7.2, §10.4). */
+	return qntb_barrier(q);
+}
+
+static int qntb_mw_set_trans(struct ntb_dev *ntb, int pidx, int widx,
+			     dma_addr_t addr, resource_size_t size)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+	u32 st;
+	int ret;
+
+	ret = qntb_mw_clear_trans(ntb, pidx, widx);
+	if (ret)
+		return ret;
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_ADDR), lower_32_bits(addr));
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_ADDR) + 4, upper_32_bits(addr));
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_SIZE), lower_32_bits(size));
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_SIZE) + 4, upper_32_bits(size));
+	qw(q, mw_reg(widx, QNTB_MW_XLAT_CTRL), QNTB_XLAT_ENABLE);
+
+	st = qr(q, mw_reg(widx, QNTB_MW_XLAT_STATUS));
+	if (st == ~0U || (st & QNTB_XLAT_ERR) || !(st & QNTB_XLAT_ACTIVE)) {
+		qw(q, mw_reg(widx, QNTB_MW_XLAT_CTRL), 0);
+		dev_err(&ntb->pdev->dev,
+			"MW%d translation rejected (status %#x, addr %pad, size %pa)\n",
+			widx, st, &addr, &size);
+		return st == ~0U ? -ENODEV : -EINVAL;
+	}
+	return 0;
+}
+
+static int qntb_peer_mw_count(struct ntb_dev *ntb)
+{
+	return ntb_qdev(ntb)->mw_count;
+}
+
+static int qntb_peer_mw_get_addr(struct ntb_dev *ntb, int widx,
+				 phys_addr_t *base, resource_size_t *size)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (widx < 0 || widx >= q->mw_count)
+		return -EINVAL;
+	if (base)
+		*base = q->mw[widx].base;
+	if (size)
+		*size = q->mw[widx].size;
+	return 0;
+}
+
+/* ---- doorbells ------------------------------------------------------- */
+
+static u64 qntb_db_valid_mask(struct ntb_dev *ntb)
+{
+	return ntb_qdev(ntb)->db_valid;
+}
+
+static int qntb_db_vector_count(struct ntb_dev *ntb)
+{
+	return ntb_qdev(ntb)->db_vec_count;
+}
+
+static u64 qntb_db_vector_mask(struct ntb_dev *ntb, int db_vector)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+	u64 mask = 0;
+	int i;
+
+	if (db_vector < 0 || db_vector >= q->db_vec_count)
+		return 0;
+	for (i = db_vector; i < 64; i += q->db_vec_count)
+		mask |= BIT_ULL(i);
+	return mask & q->db_valid;
+}
+
+static u64 qntb_db_read(struct ntb_dev *ntb)
+{
+	return qr64(ntb_qdev(ntb), QNTB_REG_DB_STATUS);
+}
+
+static int qntb_db_clear(struct ntb_dev *ntb, u64 db_bits)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw64_db(q, QNTB_REG_DB_STATUS, db_bits & q->db_valid);
+	return 0;
+}
+
+static int qntb_db_set(struct ntb_dev *ntb, u64 db_bits)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw64_db(q, QNTB_REG_DB_SET, db_bits & q->db_valid);
+	return 0;
+}
+
+static u64 qntb_db_read_mask(struct ntb_dev *ntb)
+{
+	return qr64(ntb_qdev(ntb), QNTB_REG_DB_MASK);
+}
+
+static int qntb_db_set_mask(struct ntb_dev *ntb, u64 db_bits)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw64_db(q, QNTB_REG_DB_MASK_SET, db_bits & q->db_valid);
+	return 0;
+}
+
+static int qntb_db_clear_mask(struct ntb_dev *ntb, u64 db_bits)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw64_db(q, QNTB_REG_DB_MASK_CLR, db_bits & q->db_valid);
+	return 0;
+}
+
+static int qntb_peer_db_set(struct ntb_dev *ntb, u64 db_bits)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	/*
+	 * Clients write data through write-combined MW mappings before ringing
+	 * the doorbell; flush those writes to the device first (SPEC §13.2).
+	 */
+	wmb();
+	qw64_db(q, QNTB_REG_PEER_DB_SET, db_bits & q->db_valid);
+	return 0;
+}
+
+/* ---- scratchpads ----------------------------------------------------- */
+
+static int qntb_spad_count(struct ntb_dev *ntb)
+{
+	return ntb_qdev(ntb)->spad_count;
+}
+
+static u32 qntb_spad_read(struct ntb_dev *ntb, int sidx)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (sidx < 0 || sidx >= q->spad_count)
+		return 0;
+	return qr(q, QNTB_REG_SPAD + 4 * sidx);
+}
+
+static int qntb_spad_write(struct ntb_dev *ntb, int sidx, u32 val)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (sidx < 0 || sidx >= q->spad_count)
+		return -EINVAL;
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	qw(q, QNTB_REG_SPAD + 4 * sidx, val);
+	return 0;
+}
+
+static u32 qntb_peer_spad_read(struct ntb_dev *ntb, int pidx, int sidx)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (pidx != NTB_DEF_PEER_IDX || sidx < 0 || sidx >= q->spad_count)
+		return 0;
+	return qr(q, QNTB_REG_PEER_SPAD + 4 * sidx);
+}
+
+static int qntb_peer_spad_write(struct ntb_dev *ntb, int pidx, int sidx, u32 val)
+{
+	struct qntb_dev *q = ntb_qdev(ntb);
+
+	if (pidx != NTB_DEF_PEER_IDX || sidx < 0 || sidx >= q->spad_count)
+		return -EINVAL;
+	if (READ_ONCE(q->dead))
+		return -ENODEV;
+	/* Order earlier write-combined MW writes before the spad (SPEC §13). */
+	wmb();
+	qw(q, QNTB_REG_PEER_SPAD + 4 * sidx, val);
+	return 0;
+}
+
+static struct device *qntb_get_dma_dev(struct ntb_dev *ntb)
+{
+	return &ntb->pdev->dev;
+}
+
+static const struct ntb_dev_ops qntb_ops = {
+	.link_is_up		= qntb_link_is_up,
+	.link_enable		= qntb_link_enable,
+	.link_disable		= qntb_link_disable,
+	.mw_count		= qntb_mw_count,
+	.mw_get_align		= qntb_mw_get_align,
+	.mw_set_trans		= qntb_mw_set_trans,
+	.mw_clear_trans		= qntb_mw_clear_trans,
+	.peer_mw_count		= qntb_peer_mw_count,
+	.peer_mw_get_addr	= qntb_peer_mw_get_addr,
+	.db_valid_mask		= qntb_db_valid_mask,
+	.db_vector_count	= qntb_db_vector_count,
+	.db_vector_mask		= qntb_db_vector_mask,
+	.db_read		= qntb_db_read,
+	.db_clear		= qntb_db_clear,
+	.db_set			= qntb_db_set,
+	.db_read_mask		= qntb_db_read_mask,
+	.db_set_mask		= qntb_db_set_mask,
+	.db_clear_mask		= qntb_db_clear_mask,
+	.peer_db_set		= qntb_peer_db_set,
+	.spad_count		= qntb_spad_count,
+	.spad_read		= qntb_spad_read,
+	.spad_write		= qntb_spad_write,
+	.peer_spad_read		= qntb_peer_spad_read,
+	.peer_spad_write	= qntb_peer_spad_write,
+	.get_dma_dev		= qntb_get_dma_dev,
+};
+
+/* ---- interrupts ------------------------------------------------------ */
+
+static void qntb_report_link(struct qntb_dev *q, u32 ev)
+{
+	/*
+	 * LINK_UP and LINK_DOWN are sticky. If the link went down and came back
+	 * before we got here, show the client the down first so it resets its
+	 * state (SPEC §5.4, §10.2).
+	 */
+	if ((ev & QNTB_EVT_LINK_DOWN) &&
+	    (qr(q, QNTB_REG_LINK_STATUS) & QNTB_LINK_UP)) {
+		WRITE_ONCE(q->force_link_down, true);
+		ntb_link_event(&q->ntb);
+		WRITE_ONCE(q->force_link_down, false);
+	}
+	ntb_link_event(&q->ntb);
+}
+
+static irqreturn_t qntb_event_isr(int irq, void *data)
+{
+	struct qntb_dev *q = data;
+	u32 ev = qr(q, QNTB_REG_EVENT_STATUS);
+
+	if (!ev || ev == ~0U)
+		return IRQ_NONE;
+	ev &= QNTB_EVT_ALL;
+	qw(q, QNTB_REG_EVENT_STATUS, ev);
+	if (ev & (QNTB_EVT_LINK_UP | QNTB_EVT_LINK_DOWN))
+		qntb_report_link(q, ev);
+	if (ev & (QNTB_EVT_DMA_DONE | QNTB_EVT_DMA_ERR))
+		qntb_dma_event(q);
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t qntb_db_isr(int irq, void *data)
+{
+	struct qntb_vec *vec = data;
+
+	/* Report only; the client clears and masks (SPEC §10.2). */
+	ntb_db_event(&vec->q->ntb, vec->num);
+	return IRQ_HANDLED;
+}
+
+static void qntb_free_irqs(struct qntb_dev *q, int ndb)
+{
+	struct pci_dev *pdev = q->ntb.pdev;
+
+	while (--ndb >= 0)
+		pci_free_irq(pdev, QNTB_VEC_DB_FIRST + ndb, &q->vec[ndb]);
+	pci_free_irq(pdev, QNTB_VEC_EVENT, q);
+	/* Vectors themselves are released by the managed PCI device. */
+}
+
+static int qntb_setup_irqs(struct qntb_dev *q)
+{
+	struct pci_dev *pdev = q->ntb.pdev;
+	int nvec = 1 + q->db_vec_count + q->msix_spare;
+	int i, ret;
+
+	ret = pci_alloc_irq_vectors(pdev, nvec, nvec, PCI_IRQ_MSIX);
+	if (ret < 0) {
+		dev_err(&pdev->dev, "need exactly %d MSI-X vectors: %d\n", nvec, ret);
+		return ret;
+	}
+	ret = pci_request_irq(pdev, QNTB_VEC_EVENT, qntb_event_isr, NULL, q,
+			      "%s-event", pci_name(pdev));
+	if (ret)
+		return ret;
+	for (i = 0; i < q->db_vec_count; i++) {
+		q->vec[i].q = q;
+		q->vec[i].num = i;
+		ret = pci_request_irq(pdev, QNTB_VEC_DB_FIRST + i, qntb_db_isr, NULL,
+				      &q->vec[i], "%s-db%d", pci_name(pdev), i);
+		if (ret) {
+			qntb_free_irqs(q, i);
+			return ret;
+		}
+	}
+	/* Spare vectors stay without a handler for ntb_msi (SPEC §10.2). */
+	return 0;
+}
+
+/* ---- probe / remove -------------------------------------------------- */
+
+static void qntb_mask_all(struct qntb_dev *q)
+{
+	qw(q, QNTB_REG_EVENT_MASK, QNTB_EVT_ALL);
+	qw64_db(q, QNTB_REG_DB_MASK_SET, q->db_valid);
+}
+
+static void qntb_stop(struct qntb_dev *q)
+{
+	int i;
+
+	qw(q, QNTB_REG_LINK_CTRL, 0);
+	for (i = 0; i < q->mw_count; i++)
+		qw(q, mw_reg(i, QNTB_MW_XLAT_CTRL), 0);
+	qntb_barrier(q);
+}
+
+static int qntb_read_config(struct qntb_dev *q)
+{
+	struct pci_dev *pdev = q->ntb.pdev;
+	int i;
+
+	q->features = qr(q, QNTB_REG_FEATURES);
+	q->spad_count = qr(q, QNTB_REG_SPAD_COUNT);
+	q->mw_count = qr(q, QNTB_REG_MW_COUNT);
+	q->db_vec_count = qr(q, QNTB_REG_DB_VEC_COUNT);
+	q->msix_spare = (q->features & QNTB_FEAT_MSI_FWD) ?
+			qr(q, QNTB_REG_MSIX_SPARE) : 0;
+	q->db_hi = true;
+	q->db_valid = qr64(q, QNTB_REG_DB_VALID);
+	q->db_hi = upper_32_bits(q->db_valid) != 0;
+
+	if (q->spad_count > QNTB_MAX_SPADS || !q->mw_count ||
+	    q->mw_count > QNTB_MAX_MWS || !q->db_vec_count ||
+	    q->db_vec_count > QNTB_MAX_DBVEC || !q->db_valid ||
+	    q->msix_spare > QNTB_MSIX_MAX_VECTORS ||
+	    1 + q->db_vec_count + q->msix_spare > QNTB_MSIX_MAX_VECTORS ||
+	    (q->db_valid & (q->db_valid + 1)) ||	/* contiguous low mask */
+	    (q->features & (QNTB_FEAT_SPAD | QNTB_FEAT_PEER_SPAD_READ)) !=
+	    (QNTB_FEAT_SPAD | QNTB_FEAT_PEER_SPAD_READ)) {
+		dev_err(&pdev->dev, "bad device configuration\n");
+		return -ENODEV;
+	}
+
+	for (i = 0; i < q->mw_count; i++) {
+		u32 bar = qr(q, mw_reg(i, QNTB_MW_BAR));
+		u64 size = qr(q, mw_reg(i, QNTB_MW_SIZE)) |
+			   ((u64)qr(q, mw_reg(i, QNTB_MW_SIZE) + 4) << 32);
+
+		if (bar != QNTB_BAR_MW0 + 2 * i ||
+		    !(pci_resource_flags(pdev, bar) & IORESOURCE_MEM) ||
+		    !size || size > pci_resource_len(pdev, bar)) {
+			dev_err(&pdev->dev, "bad MW%d (bar %u, size %#llx)\n",
+				i, bar, size);
+			return -ENODEV;
+		}
+		q->mw[i].addr_align = qr(q, mw_reg(i, QNTB_MW_XLAT_ALIGN));
+		q->mw[i].size_align = qr(q, mw_reg(i, QNTB_MW_XLAT_SIZE_ALIGN));
+		if (!is_power_of_2(q->mw[i].addr_align) || q->mw[i].addr_align < SZ_4K ||
+		    !is_power_of_2(q->mw[i].size_align) || q->mw[i].size_align < SZ_4K ||
+		    q->mw[i].addr_align > size || q->mw[i].size_align > size) {
+			dev_err(&pdev->dev, "bad MW%d alignment (%#x, %#x)\n", i,
+				q->mw[i].addr_align, q->mw[i].size_align);
+			return -ENODEV;
+		}
+		q->mw[i].bar = bar;
+		q->mw[i].size = size;
+		q->mw[i].base = pci_resource_start(pdev, bar);
+		/* Clients ioremap the window themselves; just claim it. */
+		if (pcim_request_region(pdev, bar, DRV_NAME))
+			return -EBUSY;
+	}
+	return 0;
+}
+
+static int qntb_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+{
+	struct qntb_dev *q;
+	u32 magic, ver;
+	int ret;
+
+	q = devm_kzalloc(&pdev->dev, sizeof(*q), GFP_KERNEL);
+	if (!q)
+		return -ENOMEM;
+	q->ntb.pdev = pdev;
+	q->ntb.topo = NTB_TOPO_NONE;	/* single peer, like ntb_hw_epf */
+	q->ntb.ops = &qntb_ops;
+	INIT_WORK(&q->dead_work, qntb_dead_work);
+
+	ret = pcim_enable_device(pdev);
+	if (ret)
+		return ret;
+	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+	if (ret)
+		return ret;
+	if (pci_resource_len(pdev, QNTB_BAR_CTRL) < QNTB_BAR0_SIZE)
+		return -ENODEV;
+	q->regs = pcim_iomap_region(pdev, QNTB_BAR_CTRL, DRV_NAME);
+	if (IS_ERR(q->regs))
+		return PTR_ERR(q->regs);
+
+	magic = qr(q, QNTB_REG_MAGIC);
+	ver = qr(q, QNTB_REG_VERSION);
+	if (magic != QNTB_MAGIC || (ver >> 16) != (QNTB_VERSION >> 16)) {
+		dev_err(&pdev->dev, "unsupported device (magic %#x, version %#x)\n",
+			magic, ver);
+		return -ENODEV;
+	}
+
+	/* Start from a clean BAR0 state with the link disabled (SPEC §10.4). */
+	qw(q, QNTB_REG_RESET, QNTB_RESET_KEY);
+	ret = qntb_barrier(q);
+	if (ret)
+		return ret;
+	ret = qntb_read_config(q);
+	if (ret)
+		return ret;
+
+	qntb_mask_all(q);
+	pci_set_master(pdev);
+	ret = qntb_setup_irqs(q);
+	if (ret)
+		goto err_stop;
+
+	/* DMA channels must exist before NTB clients probe and ask for them. */
+	ret = qntb_dma_init(q);
+	if (ret)
+		goto err_irqs;
+
+	pci_set_drvdata(pdev, q);
+	ret = ntb_register_device(&q->ntb);
+	if (ret)
+		goto err_dma;
+
+	/*
+	 * Unmask link events only now that the ntb_dev is registered. Events
+	 * raised while MSI-X was off are not resent (SPEC §5.5), so report the
+	 * current link state once explicitly.
+	 */
+	qw(q, QNTB_REG_EVENT_MASK, q->dma_registered ? 0 :
+	   QNTB_EVT_DMA_DONE | QNTB_EVT_DMA_ERR);
+	ntb_link_event(&q->ntb);
+
+	dev_info(&pdev->dev,
+		 "qntb %u.%u side %c: %u MW, %u spads, %u doorbells, %u db vectors\n",
+		 ver >> 16, ver & 0xffff,
+		 (qr(q, QNTB_REG_LINK_STATUS) & QNTB_LINK_SIDE) ? 'B' : 'A',
+		 q->mw_count, q->spad_count, (unsigned int)hweight64(q->db_valid),
+		 q->db_vec_count);
+	return 0;
+
+err_dma:
+	qntb_dma_remove(q);
+err_irqs:
+	qntb_mask_all(q);
+	qntb_free_irqs(q, q->db_vec_count);
+	qntb_dma_kill(q);
+err_stop:
+	qntb_stop(q);
+	pci_clear_master(pdev);
+	return ret;
+}
+
+static void qntb_remove(struct pci_dev *pdev)
+{
+	struct qntb_dev *q = pci_get_drvdata(pdev);
+
+	cancel_work_sync(&q->dead_work);
+	ntb_unregister_device(&q->ntb);
+	qntb_dma_remove(q);	/* clients have released their channels */
+	/* No interrupts past this point: mask, flush, then free handlers. */
+	qntb_mask_all(q);
+	qntb_barrier(q);
+	qntb_free_irqs(q, q->db_vec_count);
+	qntb_dma_kill(q);	/* no ISR can schedule a tasklet now */
+	qntb_stop(q);
+	cancel_work_sync(&q->dead_work);
+	pci_clear_master(pdev);
+}
+
+static void qntb_shutdown(struct pci_dev *pdev)
+{
+	struct qntb_dev *q = pci_get_drvdata(pdev);
+
+	/* Close all windows before kexec or power-off (SPEC §8). */
+	qw(q, QNTB_REG_RESET, QNTB_RESET_KEY);
+	qntb_barrier(q);
+	pci_clear_master(pdev);
+}
+
+static const struct pci_device_id qntb_pci_ids[] = {
+	{ PCI_DEVICE(QNTB_PCI_VENDOR_ID, QNTB_PCI_DEVICE_ID) },
+	{ 0 }
+};
+MODULE_DEVICE_TABLE(pci, qntb_pci_ids);
+
+static struct pci_driver qntb_pci_driver = {
+	.name		= DRV_NAME,
+	.id_table	= qntb_pci_ids,
+	.probe		= qntb_probe,
+	.remove		= qntb_remove,
+	.shutdown	= qntb_shutdown,
+};
+module_pci_driver(qntb_pci_driver);
+
+MODULE_DESCRIPTION("NTB hardware driver for the qntb virtual NTB device");
+MODULE_LICENSE("GPL");

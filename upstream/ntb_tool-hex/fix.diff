@@ -1,0 +1,20 @@
+--- a/drivers/ntb/test/ntb_tool.c
++++ b/drivers/ntb/test/ntb_tool.c
+@@ -928,7 +928,7 @@ static ssize_t tool_peer_mw_trans_write(
+ 	size_t buf_size, wsize;
+ 	char buf[TOOL_BUF_LEN];
+ 	int ret, n;
+-	u64 addr;
++	long long addr;
+ 
+ 	buf_size = min(size, (sizeof(buf) - 1));
+ 	if (copy_from_user(buf, ubuf, buf_size))
+@@ -936,7 +936,7 @@ static ssize_t tool_peer_mw_trans_write(
+ 
+ 	buf[buf_size] = '\0';
+ 
+-	n = sscanf(buf, "%llu:%zu", &addr, &wsize);
++	n = sscanf(buf, "%lli:%zu", &addr, &wsize);
+ 	if (n != 2)
+ 		return -EINVAL;
+ 

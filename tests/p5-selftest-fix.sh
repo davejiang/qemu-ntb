@@ -1,0 +1,44 @@
+#!/bin/sh
+# Evidence for the upstream regression and test of its fix (docs/UPSTREAM-NOTES.md):
+#  1. unmodified ntb_test.sh + the kernel's ntb_tool -> must fail in the MW test
+#  2. unmodified ntb_test.sh + the fixed ntb_tool    -> must pass completely
+SHARE=/mnt/share
+RES=$SHARE/result-a.txt
+FAILS=0
+: > "$RES"
+log()  { echo "[fix] $*"; echo "$*" >> "$RES"; }
+export PATH=/usr/local/bin:$PATH
+
+modprobe ntb && insmod $SHARE/ntb_hw_qntb.ko || { log "FAIL modules"; FAILS=1; }
+set -- $(for d in /sys/bus/pci/devices/*; do
+    [ "$(cat $d/vendor):$(cat $d/device)" = "0x1af4:0x10f0" ] && basename $d; done)
+T=/usr/share/ntb/ntb_test.orig.sh
+
+# -C: the selftest must not clean up itself. Removing ntb_tool while the
+# half-finished MW setup is still in place crashes ntb_tool's remove path (a
+# separate upstream bug, docs/UPSTREAM-NOTES.md §2), so we close the MWs first.
+bash $T -C -p 16 "$1" "$2" > /tmp/stock.out 2>&1; rc=$?
+cp /tmp/stock.out $SHARE/selftest-stock.out
+for f in /sys/kernel/debug/ntb_tool/*/peer0/peer_mw_trans*; do echo 0:0 > $f 2>/dev/null; done
+for f in /sys/kernel/debug/ntb_tool/*/peer0/mw_trans*; do echo 0 > $f 2>/dev/null; done
+modprobe -r ntb_tool ntb_pingpong ntb_perf ntb_msi_test 2>/dev/null
+lsmod | grep -q "^ntb_tool" && { log "FAIL could not remove ntb_tool"; FAILS=$((FAILS + 1)); }
+if [ $rc -ne 0 ] && grep -q "peer_mw_trans\|write error: Invalid argument" /tmp/stock.out; then
+    log "PASS with the kernel's ntb_tool the unmodified selftest fails in the MW test (regression confirmed)"
+else
+    log "FAIL the expected regression did not show (exit $rc)"; FAILS=$((FAILS + 1))
+fi
+
+# Fresh device state for the second run (the selftest expects clean doorbells)
+rmmod ntb_hw_qntb && insmod $SHARE/ntb_hw_qntb.ko
+TOOL=$(modinfo -n ntb_tool)
+cp $SHARE/ntb_tool-fixed.ko "$TOOL"
+log "ntb_tool replaced: $TOOL"
+bash $T -p 16 "$1" "$2" > /tmp/fixed.out 2>&1; rc=$?
+cp /tmp/fixed.out $SHARE/selftest-fixed.out
+if [ $rc -eq 0 ]; then
+    log "PASS with the fixed ntb_tool the unmodified selftest passes ($(grep -c Passed /tmp/fixed.out) Passed)"
+else
+    log "FAIL selftest with the fix: exit $rc: $(tail -n 2 /tmp/fixed.out | tr '\n' ' ')"; FAILS=$((FAILS + 1))
+fi
+log "RESULT: $FAILS failures"

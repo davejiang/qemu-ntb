@@ -1,0 +1,5 @@
+obj-m += ntb_hw_qntb.o
+ntb_hw_qntb-y := qntb_core.o qntb_dma.o
+ccflags-y += -I$(src)/../include
+# virt-dma.h and dmaengine.h (in-tree: select DMA_VIRTUAL_CHANNELS)
+CFLAGS_qntb_dma.o += -I$(srctree)/drivers/dma

@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR MIT) */
+/*
+ * qntb: register definitions for the virtual PCIe NTB device.
+ * Source of truth: docs/SPEC.md (v0.3). Shared by ntbd (user space) and the
+ * Linux ntb_hw_qntb driver, so it uses only plain integer constants.
+ */
+#ifndef QNTB_HW_H
+#define QNTB_HW_H
+
+#define QNTB_PCI_VENDOR_ID      0x1af4
+#define QNTB_PCI_DEVICE_ID      0x10f0
+#define QNTB_PCI_SUBSYS_VENDOR  0x1af4
+#define QNTB_PCI_SUBSYS_ID      0x1100
+#define QNTB_PCI_CLASS          0x068000
+
+#define QNTB_MAGIC              0x42544E51u   /* "QNTB" little-endian */
+#define QNTB_VERSION            0x00000003u   /* 0.3 */
+#define QNTB_RESET_KEY          0x52535421u
+
+/* BARs */
+#define QNTB_BAR_CTRL           0
+#define QNTB_BAR_MSIX           1
+#define QNTB_BAR_MW0            2
+#define QNTB_BAR_MW1            4
+#define QNTB_BAR0_SIZE          0x4000
+#define QNTB_BAR1_SIZE          0x1000
+#define QNTB_MSIX_TABLE_OFF     0x000
+#define QNTB_MSIX_PBA_OFF       0x800
+#define QNTB_MSIX_MAX_VECTORS   128
+
+/* BAR0 registers */
+#define QNTB_REG_MAGIC          0x000
+#define QNTB_REG_VERSION        0x004
+#define QNTB_REG_FEATURES       0x008
+#define QNTB_REG_DEV_STATUS     0x00C
+#define QNTB_REG_LINK_CTRL      0x010
+#define QNTB_REG_LINK_STATUS    0x014
+#define QNTB_REG_EVENT_STATUS   0x018
+#define QNTB_REG_EVENT_MASK     0x01C
+#define QNTB_REG_RESET          0x020
+#define QNTB_REG_LINK_GEN       0x024
+#define QNTB_REG_DB_VALID       0x040   /* LO, HI at +4 */
+#define QNTB_REG_DB_STATUS      0x048
+#define QNTB_REG_DB_MASK        0x050
+#define QNTB_REG_DB_MASK_SET    0x058
+#define QNTB_REG_DB_MASK_CLR    0x060
+#define QNTB_REG_DB_SET         0x068
+#define QNTB_REG_PEER_DB_SET    0x070
+#define QNTB_REG_DB_VEC_COUNT   0x078
+#define QNTB_REG_MSIX_SPARE     0x07C
+#define QNTB_REG_SPAD_COUNT     0x080
+#define QNTB_REG_MW_COUNT       0x084
+#define QNTB_REG_DMA_CHAN_COUNT 0x088
+#define QNTB_REG_MW_BASE        0x100
+#define QNTB_REG_MW_STRIDE      0x40
+#define QNTB_REG_DMA_BASE       0x200
+#define QNTB_REG_DMA_STRIDE     0x40
+#define QNTB_REG_SPAD           0x400
+#define QNTB_REG_PEER_SPAD      0x600
+
+/* MW block (offset from QNTB_REG_MW_BASE + i * QNTB_REG_MW_STRIDE) */
+#define QNTB_MW_BAR             0x00
+#define QNTB_MW_FLAGS           0x04
+#define QNTB_MW_SIZE            0x08    /* LO, HI */
+#define QNTB_MW_XLAT_ALIGN      0x10
+#define QNTB_MW_XLAT_SIZE_ALIGN 0x14
+#define QNTB_MW_XLAT_ADDR       0x18    /* LO, HI */
+#define QNTB_MW_XLAT_SIZE       0x20    /* LO, HI */
+#define QNTB_MW_XLAT_CTRL       0x28
+#define QNTB_MW_XLAT_STATUS     0x2C
+
+/* DMA block (offset from QNTB_REG_DMA_BASE + c * QNTB_REG_DMA_STRIDE) */
+#define QNTB_DMA_RING_BASE      0x00    /* LO, HI */
+#define QNTB_DMA_RING_SIZE      0x08
+#define QNTB_DMA_CTRL           0x0C
+#define QNTB_DMA_HEAD           0x10
+#define QNTB_DMA_TAIL           0x14
+#define QNTB_DMA_STATUS         0x18
+#define QNTB_DMA_ERR_INFO       0x1C
+
+/* FEATURES */
+#define QNTB_FEAT_SPAD          (1u << 0)
+#define QNTB_FEAT_PEER_SPAD_READ (1u << 1)
+#define QNTB_FEAT_DMA           (1u << 2)
+#define QNTB_FEAT_MSG           (1u << 3)
+#define QNTB_FEAT_MSI_FWD       (1u << 4)
+
+/* DEV_STATUS */
+#define QNTB_DEV_BAD_ACCESS     (1u << 0)
+#define QNTB_DEV_PEER_DROP      (1u << 1)
+
+/* LINK_CTRL */
+#define QNTB_LINK_ENABLE        (1u << 0)
+
+/* LINK_STATUS */
+#define QNTB_LINK_UP            (1u << 0)
+#define QNTB_LINK_PEER_PRESENT  (1u << 1)
+#define QNTB_LINK_PEER_ENABLED  (1u << 2)
+#define QNTB_LINK_CFG_MISMATCH  (1u << 3)
+#define QNTB_LINK_SIDE          (1u << 4)
+#define QNTB_LINK_SPEED_SHIFT   8
+#define QNTB_LINK_SPEED_MASK    (0xFu << 8)
+#define QNTB_LINK_WIDTH_SHIFT   16
+#define QNTB_LINK_WIDTH_MASK    (0x3Fu << 16)
+#define QNTB_LINK_SPEED_VALUE   3
+#define QNTB_LINK_WIDTH_VALUE   16
+
+/* EVENT_STATUS / EVENT_MASK */
+#define QNTB_EVT_LINK_UP        (1u << 0)
+#define QNTB_EVT_LINK_DOWN      (1u << 1)
+#define QNTB_EVT_DMA_DONE       (1u << 2)
+#define QNTB_EVT_DMA_ERR        (1u << 3)
+#define QNTB_EVT_ALL            0xFu
+
+/* XLAT_CTRL / XLAT_STATUS */
+#define QNTB_XLAT_ENABLE        (1u << 0)
+#define QNTB_XLAT_ACTIVE        (1u << 0)
+#define QNTB_XLAT_ERR           (1u << 1)
+
+/* MSI-X vector layout */
+#define QNTB_VEC_EVENT          0
+#define QNTB_VEC_DB_FIRST       1
+
+#endif /* QNTB_HW_H */

@@ -1,0 +1,25 @@
+# Third-party sources, builds, install (reproduced with docs/SETUP.md)
+third_party/
+# Run output: initramfs, logs, shared directory
+out/
+
+# Build output
+ntbd/ntbd
+tests/tools/tcpblast
+driver/*.o
+driver/*.ko
+driver/*.mod
+driver/*.mod.c
+driver/.*.cmd
+driver/Module.symvers
+driver/modules.order
+driver/.tmp_versions/
+tests/kmod/*.o
+tests/kmod/*.ko
+tests/kmod/*.mod
+tests/kmod/*.mod.c
+tests/kmod/.*.cmd
+tests/kmod/Module.symvers
+tests/kmod/modules.order
+upstream/*/build/*
+!upstream/*/build/Kbuild

@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * ntb_hw_qntb: shared definitions of the core NTB part and the DMA engine.
+ */
+#ifndef QNTB_H
+#define QNTB_H
+
+#include <linux/dmaengine.h>
+#include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/ntb.h>
+#include <linux/pci.h>
+#include <linux/spinlock.h>
+#include <linux/workqueue.h>
+
+#include "qntb_hw.h"
+
+#define DRV_NAME	"ntb_hw_qntb"
+#define QNTB_MAX_SPADS	128
+#define QNTB_MAX_MWS	2
+#define QNTB_MAX_DBVEC	32
+
+struct qntb_dev;
+struct qntb_dma_chan;
+
+struct qntb_vec {
+	struct qntb_dev *q;
+	int num;			/* doorbell vector index for ntb_db_event() */
+};
+
+struct qntb_mw {
+	int bar;
+	u32 addr_align;
+	u32 size_align;
+	resource_size_t size;
+	phys_addr_t base;
+};
+
+struct qntb_dev {
+	struct ntb_dev ntb;
+	void __iomem *regs;
+	u32 features;
+	u32 spad_count;
+	u32 mw_count;
+	u32 db_vec_count;
+	u32 msix_spare;
+	u64 db_valid;
+	bool db_hi;			/* doorbell bits above 31 exist */
+	struct qntb_mw mw[QNTB_MAX_MWS];
+	struct qntb_vec vec[QNTB_MAX_DBVEC];
+	bool force_link_down;		/* report a down before an up (SPEC §10.2) */
+	int dead;			/* device stopped answering (set once) */
+	struct work_struct dead_work;	/* tell clients in process context */
+
+	/* DMA engine (qntb_dma.c) */
+	u32 dma_chan_count;
+	struct qntb_dma_chan *dchan;
+	struct dma_device dma;
+	bool dma_registered;
+};
+
+static inline struct qntb_dev *ntb_qdev(struct ntb_dev *ntb)
+{
+	return container_of(ntb, struct qntb_dev, ntb);
+}
+
+static inline u32 qr(struct qntb_dev *q, u32 off)
+{
+	return ioread32(q->regs + off);
+}
+
+static inline void qw(struct qntb_dev *q, u32 off, u32 val)
+{
+	iowrite32(val, q->regs + off);
+}
+
+static inline u64 qr64(struct qntb_dev *q, u32 off)
+{
+	u64 lo = qr(q, off);
+
+	return q->db_hi ? lo | ((u64)qr(q, off + 4) << 32) : lo;
+}
+
+/* For 64-bit doorbell registers: skip the high half when it can't matter. */
+static inline void qw64_db(struct qntb_dev *q, u32 off, u64 val)
+{
+	qw(q, off, lower_32_bits(val));
+	if (q->db_hi && upper_32_bits(val))
+		qw(q, off + 4, upper_32_bits(val));
+}
+
+static inline u32 mw_reg(int widx, u32 field)
+{
+	return QNTB_REG_MW_BASE + widx * QNTB_REG_MW_STRIDE + field;
+}
+
+int qntb_barrier(struct qntb_dev *q);
+bool qntb_barrier_atomic(struct qntb_dev *q);
+void qntb_mark_dead(struct qntb_dev *q);
+int qntb_dma_init(struct qntb_dev *q);
+void qntb_dma_remove(struct qntb_dev *q);
+void qntb_dma_kill(struct qntb_dev *q);
+void qntb_dma_event(struct qntb_dev *q);
+
+#endif /* QNTB_H */

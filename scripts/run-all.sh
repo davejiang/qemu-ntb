@@ -1,0 +1,58 @@
+#!/bin/bash
+# Runs every test in turn and prints a summary table.
+# Usage: scripts/run-all.sh [test-name-filter]
+# Builds first: ntbd, driver, test modules, tcpblast, initramfs.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="$ROOT/out/run-all"
+FILTER="${1:-}"
+mkdir -p "$OUT"
+
+make -s -C "$ROOT/ntbd" || exit 1
+make -s -C "$ROOT/driver" > /dev/null || exit 1
+make -s -C "$ROOT/tests/kmod" > /dev/null || exit 1
+make -s -C "$ROOT/upstream/ntb_tool-hex" > /dev/null || exit 1
+make -s -C "$ROOT/upstream/ntb_tool-remove-uaf" > /dev/null || exit 1
+gcc -O2 -static -Wall -Wextra -o "$ROOT/tests/tools/tcpblast" "$ROOT/tests/tools/tcpblast.c" || exit 1
+"$ROOT/scripts/mkinitramfs.sh" > /dev/null || exit 1
+
+# name | runner | test | environment
+#   pair:   two VMs (scripts/run-pair.sh)
+#   single: both ends in one VM, loopback (scripts/run-single.sh)
+CASES=(
+    "p2-basic|pair|tests/p2-basic.sh|"
+    "p2-pingpong|pair|tests/p2-pingpong.sh|"
+    "p2-adversarial|pair|tests/p2-adversarial.sh|"
+    "p3-netdev|pair|tests/p3-netdev.sh|P3_MIB=4"
+    "p3-netdev-dma|pair|tests/p3-netdev.sh|P3_MIB=64 TRANSPORT_PARAMS=use_dma=1"
+    "p4-perf|pair|tests/p4-perf.sh|"
+    "p5-selftest|single|tests/p5-selftest.sh|TIMEOUT=600"
+    "p5-dma-adversarial|single|tests/p5-dma-adversarial.sh|"
+    "p5-selftest-fix|single|tests/p5-selftest-fix.sh|TIMEOUT=600"
+    "p5-ntb_tool-uaf|single|tests/p5-ntb_tool-uaf.sh|"
+    "p5-dmaengine-client|single|tests/p5-dmaengine-client.sh|"
+    "p5-reconnect|reconnect|tests/p5-reconnect.sh|"
+)
+
+fails=0
+printf '%-20s %-6s %s\n' TEST RESULT DETAILS
+for c in "${CASES[@]}"; do
+    IFS='|' read -r name runner test envs <<< "$c"
+    [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && continue
+    start=$(date +%s)
+    env TIMEOUT=300 $envs "$ROOT/scripts/run-$runner.sh" "$test" > "$OUT/$name.log" 2>&1
+    rc=$?
+    # Keep every case's logs in its own directory
+    rm -rf "$OUT/$name"; mkdir -p "$OUT/$name"
+    cp "$ROOT"/out/logs/*.log "$ROOT"/out/share/*.txt "$ROOT"/out/share/*.out "$OUT/$name/" 2>/dev/null
+    detail=$(grep -hoE "mibps=[0-9.]+|[0-9]+ MBytes/s" "$OUT/$name.log" | tr '\n' ' ')
+    if [ $rc -eq 0 ]; then
+        printf '%-20s %-6s %ss %s\n' "$name" OK $(( $(date +%s) - start )) "$detail"
+    else
+        printf '%-20s %-6s %s\n' "$name" FAIL "see $OUT/$name.log"
+        fails=$((fails + 1))
+    fi
+done
+echo "failed: $fails"
+[ $fails -eq 0 ]
