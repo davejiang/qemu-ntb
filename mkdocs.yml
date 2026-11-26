@@ -1,0 +1,42 @@
+site_name: qemu-ntb
+site_description: A virtual PCIe NTB for QEMU that runs the Linux NTB stack unmodified
+repo_url: https://github.com/oguzhankynk/qemu-ntb
+edit_uri: edit/main/docs/
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+  palette:
+    - scheme: default
+      toggle: { icon: material/weather-night, name: Dark mode }
+    - scheme: slate
+      toggle: { icon: material/weather-sunny, name: Light mode }
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences
+  - pymdownx.highlight
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Using it:
+      - The QEMU device: qemu-device.md
+      - Testing: testing.md
+  - Reference:
+      - Specification: SPEC.md
+      - Link protocol: protocol.md
+  - Project:
+      - Plan: PLAN.md
+      - Upstream notes: UPSTREAM-NOTES.md
+      - Literature survey: LITERATURE.md
+
+not_in_nav: |
+  reviews/*

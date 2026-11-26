@@ -9,8 +9,8 @@ two implementations:
 
 1. `ntbd`: a prototype based on libvfio-user (outside QEMU, over vfio-user;
    one process serves both ends).
-2. A QEMU-internal device, to be written from this document later;
-   two separate QEMU processes are connected by a transport channel.
+2. `qntb`, a QEMU-internal device (`qemu/hw/misc/qntb.c`); two QEMU
+   processes are connected by a UNIX socket (`docs/protocol.md`).
 
 The transport between the two ends (socket protocol, memory sharing) is out
 of the scope of this document, but the guarantees the transport must provide
@@ -765,17 +765,17 @@ to shared memory visible with a memory barrier.
   non-blocking mode and registers no quiesce callback (libvfio-user then
   always treats the device as quiesced; all work is done synchronously in the
   same thread).
-- **QEMU-internal device:** if the shared memory fast path is used, closing an
-  XLAT and reset wait for the peer to confirm that it removed the mapping
-  (§7.2). This wait must not be a synchronous call to the peer while holding
-  the BQL (two QEMUs waiting for each other would deadlock): the confirmation
-  is received asynchronously and the barrier read (§4) is held until it
-  arrives; if the peer does not answer within a timeout, the connection
-  counts as lost. The waiting vCPU must release the BQL, and messages from the
-  peer must be handled in a thread that does not need the BQL; otherwise two
-  VMs waiting in a barrier read at the same time still deadlock. MSI
-  forwarding can be done by comparing with the table through
-  `msix_get_message()`.
+- **QEMU-internal device (`qntb`):** all accesses to the peer are messages;
+  guest RAM need not be shared. Messages from the peer are applied by a
+  thread that never takes the BQL (device state has its own lock, guest RAM
+  is accessed directly, interrupts are raised from a bottom half), so a vCPU
+  may wait for the peer while holding the BQL without two QEMUs deadlocking.
+  The barrier rule of §4 is met by a SYNC round trip on every BAR0 read. A
+  peer that sends nothing for 2 s, keepalives included, counts as lost.
+  MSI forwarding compares inbound 4-byte writes with the table through
+  `msix_get_message()`. A later shared-memory fast path must keep §7.2: an
+  XLAT close and a reset then wait (asynchronously, with a timeout) until
+  the peer confirms it removed the mapping.
 
 ## Annex B. Change history
 

@@ -1,0 +1,51 @@
+# qemu-ntb
+
+A virtual PCIe NTB (Non-Transparent Bridge) for QEMU. Two VMs get what two
+hosts get from an NTB adapter: memory windows into each other's RAM,
+doorbells, scratchpads and a DMA engine. The Linux NTB stack runs on it
+unmodified.
+
+```
+   VM A                                   VM B
+ ┌──────────────┐    UNIX socket    ┌──────────────┐
+ │ qntb (PCI)   │◄─────────────────►│ qntb (PCI)   │
+ │ ntb_hw_qntb  │                   │ ntb_hw_qntb  │
+ │ ntb_transport│                   │ ntb_transport│
+ └──────────────┘                   └──────────────┘
+```
+
+## Why
+
+NTB hardware is rare and hard to share. Without it you cannot run the Linux
+NTB clients, test a driver, or try a transport between two hosts. With
+qemu-ntb you can do all of that on a laptop, in CI, and with the kernel's
+bug detectors switched on.
+
+## What works
+
+| Linux client | Result |
+|---|---|
+| `ntb_tool` | all operations |
+| `ntb_pingpong` | works |
+| `ntb_transport` + `ntb_netdev` | ping and bulk transfers, with and without DMA |
+| `ntb_perf` | CPU and DMA paths |
+| `ntb_msi` | interrupts forwarded through a memory window |
+| `tools/testing/selftests/ntb/ntb_test.sh` | passes |
+
+## Two implementations
+
+| | QEMU device | `ntbd` |
+|---|---|---|
+| What | A PCI device built into QEMU (`-device qntb`) | A vfio-user server for stock QEMU |
+| QEMU | 11.1.3 with a two-line build patch | stock QEMU with the vfio-user client (tested: 11.1.3) |
+| MSI forwarding (`ntb_msi`) | yes | no |
+| Live migration | blocked, as it should be | not blocked (QEMU bug) |
+
+Both follow the same [specification](SPEC.md) and pass the same tests. Use
+the QEMU device unless you cannot rebuild QEMU.
+
+## Next steps
+
+- [Getting started](getting-started.md): build and bring up a link
+- [The QEMU device](qemu-device.md): how to configure it
+- [Specification](SPEC.md): registers, interrupts and DMA as the guest sees them

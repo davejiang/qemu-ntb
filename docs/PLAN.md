@@ -55,14 +55,30 @@ device.
 | P4 | DMA engine + `dmaengine` provider (R9, R10) | `ntb_perf use_dma=1` and `ntb_transport use_dma=1` work; measurement table with/without DMA |  **Done (2026-11-25):** ntb_perf DMA 3.3–4.0 GB/s (CPU path ~0.12 MB/s); 64 MiB integrity test with ntb_transport use_dma=1 at 37–63 MiB/s. Open: DMA attack tests (P5), dmaengine `device_release` (before upstreaming)
 | P5 | Tests: own register tests, `selftests/ntb/ntb_test.sh`, CI script (R15) | One command sets up two VMs and runs all tests |  **Done (2026-11-25):** `scripts/run-all.sh` with 12 tests; the kernel selftest passes; DMA attack test (43 checks), dmaengine error path, QEMU reconnect; two upstream Linux bugs found and their fixes tested (`docs/UPSTREAM-NOTES.md`). Remaining test debt: one VM flooding the other, forced link drop, single message for a 64-bit doorbell write
 | P6 | `ntb_msi`, fast outbound path (R7a), migration blocker (R12) | `ntb_msi_test` passes; R7a vs R7b measurement |  **Scope changed (2026-11-25, user decision):** not possible with ntbd/vfio-user (QEMU does not expose the MSI-X table to the server; vfio-user region mappings cannot change at run time). MSI forwarding and the fast MW path **moved to P7**; ntbd has `MSI_FWD=0`. Migration check: `scripts/run-migration.sh`. QEMU 11.1.3 adds no migration blocker for the vfio-user device (upstream QEMU bug, `docs/UPSTREAM-NOTES.md` §3); ntbd cannot block it on its own.
-| P7 | QEMU-internal device from SPEC.md; peer protocol (R6) | The same test suite as for `ntbd` passes with the QEMU-internal device |  Extra scope (from P6): MSI forwarding (with `msix_get_message`, `ntb_msi_test` registered interrupts > 0), the fast MW path R7a and an R7a/R7b measurement, `migrate_add_blocker`.
-
+| P7 | QEMU-internal device `qntb` (`qemu/hw/misc/qntb.c`, built into a patched QEMU 11.1.3 by `scripts/build-qemu.sh`); peer protocol (R6) | See P7a–P7c | Not part of upstream QEMU (see Rules). |
+| P7a | Device with the message path (R7b), migration blocker | All `run-all.sh` tests pass with `NTB_IMPL=qemu`; `migrate` is refused | **Done (2026-11-26):** 13/13 tests (new: `p7-peer-stall`), migration refused |
+| P7b | MSI forwarding (`MSI_FWD = 1`, `msix_get_message`) | `ntb_msi_test` registers > 0 interrupts | **Done (2026-11-26):** 8 of 8 registered interrupts delivered (`p5-selftest`) |
+| P7c | Fast MW path (R7a, shared memory mapping) | `ntb_netdev` without DMA measurably faster; R7a/R7b table in `docs/` | |
+| 1.0 | Close the P5 test debt (flood, forced link drop, 64-bit doorbell), `LICENSE`, README/SETUP for both implementations | `run-all.sh` green with both implementations | After 1.0: bug fixes and what the users below need |
 ## Rules
 
+- The QEMU-internal device is not part of upstream QEMU. The repository
+  ships only the device source and a small build patch, not a QEMU tree.
 - Third-party sources (QEMU, libvfio-user, kernel) are downloaded into a
   separate directory, signatures/hashes are verified, and the source trees are
   not modified.
 - Performance claims are written down only if measured.
+
+## Users of this repository (decided 2026-11-26)
+
+In this order, after P7:
+1. A separate repository (name to be chosen, e.g. `ntb-lab`): two Linux VMs on
+   the qntb device with comprehensive tests, and a generic Linux NTB client
+   module (`ntb_seg`: mmap of the inbound and outbound windows, doorbells,
+   DMA) that works on any Linux NTB hardware driver.
+2. pushseg: a new `ntb` mapped backend on top of `ntb_seg`.
+3. gridlane: the demonstrator over pushseg's `ntb` backend, compared with TCP
+   and shared memory.
 
 ## Open points
 
