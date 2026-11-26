@@ -1,0 +1,23 @@
+--- a/hw/misc/Kconfig
++++ b/hw/misc/Kconfig
+@@ -35,6 +35,11 @@
+     default y if TEST_DEVICES
+     depends on PCI && MSI_NONBROKEN
+ 
++config QNTB
++    bool
++    default y if PCI_DEVICES
++    depends on PCI && MSI_NONBROKEN
++
+ config I2C_ECHO
+     bool
+     default y if TEST_DEVICES
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -1,5 +1,6 @@
+ system_ss.add(when: 'CONFIG_APPLESMC', if_true: files('applesmc.c'))
+ system_ss.add(when: 'CONFIG_EDU', if_true: files('edu.c'))
++system_ss.add(when: 'CONFIG_QNTB', if_true: files('qntb.c'))
+ system_ss.add(when: 'CONFIG_FW_CFG_DMA', if_true: files('vmcoreinfo.c'))
+ system_ss.add(when: 'CONFIG_ISA_DEBUG', if_true: files('debugexit.c'))
+ system_ss.add(when: 'CONFIG_ISA_TESTDEV', if_true: files('pc-testdev.c'))
