@@ -46,6 +46,8 @@ for n in a b; do
     check_result "$n"
     check_kernel_log "$n"
 done
-grep -q "client connected" "$LOGS/ntbd.log" && [ "$(grep -c '\[B\]: client connected' "$LOGS/ntbd.log")" -ge 2 ] ||
+if [ "$NTB_IMPL" != qemu ] &&
+   [ "$(grep -c '\[B\]: client connected' "$LOGS/ntbd.log")" -lt 2 ]; then
     harness_fail "ntbd did not see B reconnect"
+fi
 exit $HARNESS_FAIL

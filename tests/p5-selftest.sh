@@ -35,7 +35,33 @@ if [ $rc -eq 0 ]; then
 else
     log "FAIL ntb_test.sh exit $rc"; FAILS=$((FAILS + 1))
 fi
-if grep -q "MSI" /tmp/selftest.out; then
-    log "NOTE: MSI_FWD=0 (ntbd); the ntb_msi test did not really run and counts as unsupported (SPEC §10.5)"
+# SPEC §10.5: ntb_test.sh reports "Passed" for MSI even when no interrupt
+# was registered, so count and trigger them here.
+IMPL=$(sed -n 's/.*qntb\.impl=\([a-z]*\).*/\1/p' /proc/cmdline)
+MSI=/sys/kernel/debug/ntb_msi_test
+modprobe ntb_msi_test 2>/dev/null
+total=0 good=0
+for pair in "$1 $2" "$2 $1"; do
+    loc=${pair% *} rem=${pair#* }
+    timeout 20 sh -c "echo 1 > $MSI/$loc/peer0/ready" 2>/dev/null || continue
+    n=$(cat $MSI/$loc/peer0/count 2>/dev/null || echo 0)
+    i=0
+    while [ $i -lt "$n" ]; do
+        before=$(cat $MSI/$rem/irq${i}_occurrences)
+        echo $i > $MSI/$loc/peer0/trigger
+        sleep 0.05
+        after=$(cat $MSI/$rem/irq${i}_occurrences)
+        [ $((after - before)) -eq 1 ] && good=$((good + 1))
+        i=$((i + 1))
+    done
+    total=$((total + n))
+done
+rmmod ntb_msi_test 2>/dev/null
+if [ "$total" -gt 0 ] && [ "$good" -eq "$total" ]; then
+    log "PASS MSI forwarding: $good of $total registered interrupts delivered"
+elif [ "$IMPL" = qemu ]; then
+    log "FAIL MSI forwarding: $good of $total registered interrupts delivered"; FAILS=$((FAILS + 1))
+else
+    log "NOTE: no MSI interrupts registered ($IMPL: MSI_FWD=0); counted as unsupported (SPEC §10.5)"
 fi
 log "RESULT: $FAILS failures"

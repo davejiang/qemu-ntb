@@ -41,7 +41,15 @@ prepare_share() {
     for f in ${EXTRA_SHARE:-}; do cp "$f" "$SHARE/"; done
 }
 
+# NTB_IMPL=qemu: the device lives inside QEMU, there is no ntbd to run.
+NTB_IMPL="${NTB_IMPL:-ntbd}"
+export NTB_IMPL
+
 start_ntbd() {
+    if [ "$NTB_IMPL" = qemu ]; then
+        NTBD=""
+        return 0
+    fi
     "$ROOT/ntbd/ntbd" "$@" "$RUN/a.sock" "$RUN/b.sock" > "$LOGS/ntbd.log" 2>&1 &
     NTBD=$!
     for _ in $(seq 50); do
@@ -54,6 +62,7 @@ start_ntbd() {
 # ntbd must live through the test; a clean SIGTERM shutdown returns 0.
 stop_ntbd() {
     local rc
+    [ -n "${NTBD:-}" ] || { rm -rf "$RUN"; return 0; }
     if ! kill -0 "$NTBD" 2>/dev/null; then
         wait "$NTBD"; rc=$?
         harness_fail "ntbd died during the test (exit $rc)"

@@ -33,6 +33,7 @@ CASES=(
     "p5-ntb_tool-uaf|single|tests/p5-ntb_tool-uaf.sh|"
     "p5-dmaengine-client|single|tests/p5-dmaengine-client.sh|"
     "p5-reconnect|reconnect|tests/p5-reconnect.sh|"
+    "p7-peer-stall|stall|tests/p7-peer-stall.sh|"
 )
 
 fails=0
@@ -40,6 +41,11 @@ printf '%-20s %-6s %s\n' TEST RESULT DETAILS
 for c in "${CASES[@]}"; do
     IFS='|' read -r name runner test envs <<< "$c"
     [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && continue
+    # p7-* tests need the QEMU-internal device
+    if [[ "$name" == p7-* ]] && [ "${NTB_IMPL:-ntbd}" != qemu ]; then
+        printf '%-20s %-6s %s\n' "$name" SKIP "needs NTB_IMPL=qemu"
+        continue
+    fi
     start=$(date +%s)
     env TIMEOUT=300 $envs "$ROOT/scripts/run-$runner.sh" "$test" > "$OUT/$name.log" 2>&1
     rc=$?

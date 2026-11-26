@@ -209,13 +209,18 @@ static bool wait_started(volatile u8 *p)
 	return false;
 }
 
-/* Register latency of end B while end A runs a 4 MiB copy (SPEC §9.4). */
+/*
+ * Register latency of end B while end A copies (SPEC §9.4). Several 4 MiB
+ * copies are queued so that a fast engine is still busy for a few samples.
+ */
+#define LAT_COPIES	8
 static void test_latency(dma_addr_t s, dma_addr_t d)
 {
 	s64 worst = 0;
 	int busy = 0, i;
 
-	post(s, d, BIG_SIZE, 0, 0, 0);
+	for (i = 0; i < LAT_COPIES; i++)
+		post(s, d, BIG_SIZE, 0, 0, 0);
 	for (i = 0; i < 10000; i++) {
 		ktime_t t0;
 		s64 us;
@@ -229,8 +234,8 @@ static void test_latency(dma_addr_t s, dma_addr_t d)
 		busy++;
 	}
 	CHECK(chan_wait() == 0, "4 MiB copy completes", "err %u", rd(A, CH(QNTB_DMA_ERR_INFO)));
-	pr_info("qntb_dmatest: B read latency during A's 4 MiB copy: %d samples, worst %lld us\n",
-		busy, worst);
+	pr_info("qntb_dmatest: B read latency during A's %d x 4 MiB copies: %d samples, worst %lld us\n",
+		LAT_COPIES, busy, worst);
 	CHECK(busy >= 3, "latency sampled during DMA", "only %d samples while busy", busy);
 	CHECK(worst < 50000, "other end latency during DMA", "worst %lld us", worst);
 }

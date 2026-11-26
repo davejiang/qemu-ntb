@@ -1,12 +1,24 @@
 #!/bin/bash
 # Starts a guest VM.
-# Usage: scripts/run-vm.sh <name> [vfio-user-socket] [-- extra qemu arguments]
+# Usage: scripts/run-vm.sh <name> [socket] [-- extra qemu arguments]
 #   scripts/run-vm.sh a /tmp/qntb-a.sock
 # Console: serial port on stdio (quit: Ctrl-A X).
+#
+# NTB_IMPL selects the device:
+#   ntbd (default)  vfio-user-pci connected to ntbd at <socket>
+#   qemu            the QEMU-internal qntb device (scripts/build-qemu.sh).
+#                   <dir>/a.sock and <dir>/b.sock both mean the link socket
+#                   <dir>/link.sock; end a listens, end b connects.
+#                   QNTB_OPTS adds device properties (e.g. msi-fwd=off).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-QEMU="$ROOT/third_party/install/bin/qemu-system-x86_64"
+NTB_IMPL="${NTB_IMPL:-ntbd}"
+if [ "$NTB_IMPL" = qemu ]; then
+    QEMU="$ROOT/third_party/install-qntb/bin/qemu-system-x86_64"
+else
+    QEMU="$ROOT/third_party/install/bin/qemu-system-x86_64"
+fi
 # KERNEL / INITRD can be overridden (e.g. a KASAN build)
 KERNEL="${KERNEL:-$ROOT/third_party/build/linux/arch/x86/boot/bzImage}"
 INITRD="${INITRD:-$ROOT/out/initramfs.cpio.gz}"
@@ -25,7 +37,7 @@ ARGS=(
     -object "memory-backend-memfd,id=ram0,size=$MEM,share=on"
     -machine memory-backend=ram0 -m "$MEM"
     -kernel "$KERNEL" -initrd "$INITRD"
-    -append "console=ttyS0 qntb.name=$NAME loglevel=7${AUTORUN:+ qntb.autorun=$AUTORUN}${SETUP:+ qntb.setup=$SETUP}${KAPPEND:+ $KAPPEND}"
+    -append "console=ttyS0 qntb.name=$NAME qntb.impl=$NTB_IMPL loglevel=7${AUTORUN:+ qntb.autorun=$AUTORUN}${SETUP:+ qntb.setup=$SETUP}${KAPPEND:+ $KAPPEND}"
     -nographic -no-reboot
 )
 # NO_SHARE=1: no 9p share (9p blocks migration by itself)
@@ -33,10 +45,15 @@ if [ -z "${NO_SHARE:-}" ]; then
     ARGS+=(-fsdev "local,id=fs0,path=$ROOT/out/share,security_model=none"
            -device virtio-9p-pci,fsdev=fs0,mount_tag=qntbshare)
 fi
-# One or two vfio-user devices: SOCK, plus the SOCK2 environment variable
+# One or two NTB ends: SOCK, plus the SOCK2 environment variable
 for s in "$SOCK" "${SOCK2:-}"; do
     [ -n "$s" ] || continue
-    ARGS+=(-device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"path\":\"$s\",\"type\":\"unix\"}}")
+    if [ "$NTB_IMPL" = qemu ]; then
+        case "$(basename "$s")" in a.sock) srv=on ;; *) srv=off ;; esac
+        ARGS+=(-device "qntb,socket=$(dirname "$s")/link.sock,server=$srv${QNTB_OPTS:+,$QNTB_OPTS}")
+    else
+        ARGS+=(-device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"path\":\"$s\",\"type\":\"unix\"}}")
+    fi
 done
 
 exec "$QEMU" "${ARGS[@]}" "$@"
