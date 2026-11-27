@@ -23,6 +23,9 @@ The device is not tied to any real chip. It follows an open
 - Develop and test NTB drivers and clients without hardware.
 - Run `ntb_netdev` and other NTB transports between two VMs.
 - Test your own software on an NTB setup in CI.
+- Use the link from ordinary programs: [ntb-lab](https://github.com/oguzhankynk/ntb-lab)
+  has a small kernel module for shared memory, doorbells and DMA from user
+  space, and a step-by-step tutorial with two VMs.
 
 ## Status
 

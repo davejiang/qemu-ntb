@@ -50,4 +50,6 @@ the QEMU device unless you cannot rebuild QEMU.
 - [Getting started](getting-started.md): build and bring up a link
 - [The QEMU device](qemu-device.md): how to configure it
 - [Performance](performance.md): what to expect from each path
+- [ntb-lab](https://github.com/oguzhankynk/ntb-lab): a tutorial with two
+  VMs, and shared memory, doorbells and DMA from user space
 - [Specification](SPEC.md): registers, interrupts and DMA as the guest sees them

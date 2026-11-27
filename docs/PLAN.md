@@ -72,10 +72,11 @@ device.
 ## Users of this repository (decided 2026-11-26)
 
 In this order, after P7:
-1. A separate repository (name to be chosen, e.g. `ntb-lab`): two Linux VMs on
-   the qntb device with comprehensive tests, and a generic Linux NTB client
-   module (`ntb_seg`: mmap of the inbound and outbound windows, doorbells,
-   DMA) that works on any Linux NTB hardware driver.
+1. `ntb-lab` (started 2026-11-27): two Linux VMs on the qntb device with
+   tests, and a generic Linux NTB client module (`ntb_seg`: mmap of the
+   inbound and outbound windows, doorbells, DMA) that works on any Linux NTB
+   hardware driver. First version: module, `segtool`, a two-VM test that
+   passes with both implementations, tutorial and API reference.
 2. pushseg: a new `ntb` mapped backend on top of `ntb_seg`.
 3. gridlane: the demonstrator over pushseg's `ntb` backend, compared with TCP
    and shared memory.
