@@ -22,7 +22,7 @@ struct hdr { uint32_t type; uint32_t len; };
 
 | Type | Name | Payload | Reply |
 |---|---|---|---|
-| 1 | `HELLO` | version, mw_count, mw_size[2] (u64), spads, doorbells | — |
+| 1 | `HELLO` | version, mw_count, mw_size[2] (u64), spads, doorbells, flags | — |
 | 2 | `HELLO_ACK` | — | — |
 | 3 | `STATE` | enable, accept | — |
 | 4 | `SPAD_WR` | accept, idx, val | — |
@@ -33,13 +33,16 @@ struct hdr { uint32_t type; uint32_t len; };
 | 9 | `SYNC` | id | `RESP` |
 | 10 | `RESP` | id, code, then data | — |
 | 11 | `PING` | — | — |
+| 12 | `GRANT` | mw, pad, size (u64), off (u64); a file descriptor | — |
+| 13 | `REVOKE` | mw | — |
 
 Fields are `uint32_t` unless marked. Unknown types are ignored. A payload
 larger than 64 KiB + 64 bytes ends the connection.
 
 ## Handshake
 
-1. After connecting, each end sends `HELLO` (protocol version 1).
+1. After connecting, each end sends `HELLO` (protocol version 2). `flags`
+   bit 0 says that the end can map memory it is granted.
 2. An end that receives a `HELLO` with the same version and the same
    `mw_count`, window sizes, `spads` and `doorbells` answers `HELLO_ACK`.
    Otherwise it sets `CFG_MISMATCH` and does not answer.
@@ -70,6 +73,24 @@ an MSI-X entry raises that vector instead.
 
 `RESP.code` is 0 on success, 3 if the window refused the access, and 4 if
 the link or acceptance check failed. A refused read returns all ones.
+
+## Mapped windows
+
+If the peer set `flags` bit 0, a target may let it map an inbound window
+directly. It sends `GRANT` for window `mw` with a file descriptor
+(`SCM_RIGHTS`, attached to the first byte of the message) and the byte
+range `[off, off + size)` of that file that backs the window. It does this
+only while it would accept memory window operations at all (see above) and
+only if the whole window is shared, writable RAM.
+
+The receiver maps the range while its own link is up, and stops using it
+when it receives `REVOKE` for that window, when its link goes down, or when
+the connection ends. A receiver handles `GRANT` and `REVOKE` as soon as it
+reads them, before any later message from the same peer. So when the target
+gets the answer to a `SYNC` sent after a `REVOKE`, the mapping is gone.
+
+A receiver that cannot map a grant ignores it and keeps using `MW_WR` and
+`MW_RD`; the target accepts those as before.
 
 ## Ordering
 

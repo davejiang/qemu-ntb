@@ -30,6 +30,7 @@ nav:
   - Using it:
       - The QEMU device: qemu-device.md
       - Testing: testing.md
+      - Performance: performance.md
   - Reference:
       - Specification: SPEC.md
       - Link protocol: protocol.md

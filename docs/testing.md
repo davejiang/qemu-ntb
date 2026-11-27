@@ -10,6 +10,10 @@ NTB_IMPL=qemu scripts/run-all.sh netdev   # only tests whose name contains "netd
 summary. It takes about four minutes. Logs of each test are kept in
 `out/run-all/<test>/`.
 
+The QEMU device has two memory window paths. The default run uses the fast
+one (`scripts/run-vm.sh` sets `fast-mw=on`); run the suite once more with
+`FAST_MW=off` to cover the message path.
+
 ## Tests
 
 | Test | What it checks |
@@ -21,7 +25,7 @@ summary. It takes about four minutes. Logs of each test are kept in
 | `p3-netdev-dma` | the same with `use_dma=1` and 64 MiB |
 | `p4-perf` | `ntb_perf`, CPU and DMA paths; a slow DMA path counts as a failure |
 | `p5-selftest` | Linux's own `ntb_test.sh` in a one-VM loopback, plus a count of delivered `ntb_msi` interrupts |
-| `p5-dma-adversarial` | `tests/kmod/qntb_dmatest.ko`: DMA error codes 1–8, HEAD rewind, closing a window during a copy, BAR0 access rules, translation checks, register latency during DMA |
+| `p5-dma-adversarial` | `tests/kmod/qntb_dmatest.ko`: DMA error codes 1–8, HEAD rewind, closing a window during a copy, BAR0 access rules, translation checks, register latency during DMA; CPU writes through a window (rate and data), and four ways of closing the path while another CPU keeps writing (XLAT off, sender link down, target BME off, target reset): after the barrier read the target's memory must not change |
 | `p5-selftest-fix` | the unmodified selftest fails with the kernel's `ntb_tool` and passes with the fixed one (an upstream regression) |
 | `p5-ntb_tool-uaf` | the fix for an upstream `ntb_tool` crash on removal |
 | `p5-dmaengine-client` | `tests/kmod/qntb_dmaclient.ko`: the driver's dmaengine error paths |

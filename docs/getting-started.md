@@ -141,5 +141,6 @@ The guest init reads `qntb.autorun=<test>` (a test from the share),
 `qntb.run=<path>` (a script inside the initramfs) and `qntb.setup=` from the
 kernel command line. `out/share` on the host is `/mnt/share` in the guest.
 
-With `ntbd`, guest RAM is `memory-backend-memfd,share=on` so that the server
-can map it; the QEMU device does not need this.
+`run-vm.sh` gives guests shared RAM (`memory-backend-memfd,share=on`): `ntbd`
+needs it to reach guest memory, and the QEMU device uses it for the fast
+memory window path.

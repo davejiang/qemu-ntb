@@ -58,7 +58,7 @@ device.
 | P7 | QEMU-internal device `qntb` (`qemu/hw/misc/qntb.c`, built into a patched QEMU 11.1.3 by `scripts/build-qemu.sh`); peer protocol (R6) | See P7a–P7c | Not part of upstream QEMU (see Rules). |
 | P7a | Device with the message path (R7b), migration blocker | All `run-all.sh` tests pass with `NTB_IMPL=qemu`; `migrate` is refused | **Done (2026-11-26):** 13/13 tests (new: `p7-peer-stall`), migration refused |
 | P7b | MSI forwarding (`MSI_FWD = 1`, `msix_get_message`) | `ntb_msi_test` registers > 0 interrupts | **Done (2026-11-26):** 8 of 8 registered interrupts delivered (`p5-selftest`) |
-| P7c | Fast MW path (R7a, shared memory mapping) | `ntb_netdev` without DMA measurably faster; R7a/R7b table in `docs/` | |
+| P7c | Fast MW path (R7a, shared memory mapping) | `ntb_netdev` without DMA measurably faster; R7a/R7b table in `docs/` | **Done (2026-11-27):** GRANT/REVOKE with fd passing, KVM mapping over the MW BAR, DMA through the mapping; `ntb_netdev` without DMA 0.4 → 15 MiB/s, `ntb_perf` DMA ~400 → ~2000–2800 MB/s (`docs/performance.md`). Isolation tests in `qntb_dmatest` (close while another CPU writes, four ways). Found on the way: keepalives stopped under a message flood (fixed, the 1.0 flood item). |
 | 1.0 | Close the P5 test debt (flood, forced link drop, 64-bit doorbell), `LICENSE`, README/SETUP for both implementations | `run-all.sh` green with both implementations | After 1.0: bug fixes and what the users below need |
 ## Rules
 

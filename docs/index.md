@@ -39,6 +39,7 @@ bug detectors switched on.
 | What | A PCI device built into QEMU (`-device qntb`) | A vfio-user server for stock QEMU |
 | QEMU | 11.1.3 with a two-line build patch | stock QEMU with the vfio-user client (tested: 11.1.3) |
 | MSI forwarding (`ntb_msi`) | yes | no |
+| CPU access to the peer through a window | mapped directly (KVM, shared RAM) | one message per access |
 | Live migration | blocked, as it should be | not blocked (QEMU bug) |
 
 Both follow the same [specification](SPEC.md) and pass the same tests. Use
@@ -48,4 +49,5 @@ the QEMU device unless you cannot rebuild QEMU.
 
 - [Getting started](getting-started.md): build and bring up a link
 - [The QEMU device](qemu-device.md): how to configure it
+- [Performance](performance.md): what to expect from each path
 - [Specification](SPEC.md): registers, interrupts and DMA as the guest sees them

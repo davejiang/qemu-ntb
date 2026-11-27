@@ -773,9 +773,14 @@ to shared memory visible with a memory barrier.
   The barrier rule of §4 is met by a SYNC round trip on every BAR0 read. A
   peer that sends nothing for 2 s, keepalives included, counts as lost.
   MSI forwarding compares inbound 4-byte writes with the table through
-  `msix_get_message()`. A later shared-memory fast path must keep §7.2: an
-  XLAT close and a reset then wait (asynchronously, with a timeout) until
-  the peer confirms it removed the mapping.
+  `msix_get_message()`. With `fast-mw=on` and KVM, a window onto shared RAM
+  is mapped into the sender's MW BAR (the target passes the RAM's file
+  descriptor). §7.2 is kept without waiting in the write: the target sends
+  REVOKE before its next SYNC, the sender's receive thread replaces the
+  mapping as soon as it reads it (no BQL needed), so the barrier read
+  returns only after the mapping is gone. A reset and BME = 0 do the SYNC
+  themselves. A peer process that is frozen cannot confirm; after 2 s the
+  link is dropped (see `docs/qemu-device.md`, Limitations).
 
 ## Annex B. Change history
 
