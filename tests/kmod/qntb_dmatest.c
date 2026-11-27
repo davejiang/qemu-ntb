@@ -7,9 +7,16 @@
  * descriptors, end B provides the inbound window. Each case programs the
  * registers directly and checks the result against the spec. Results are
  * printed as "qntb_dmatest: PASS|FAIL <case>" and a final summary line.
+ *
+ * The last group writes through A's MW BAR with the CPU (SPEC §7) and
+ * closes the window in several ways while another CPU keeps writing: after
+ * the close has taken effect, B's memory must not change. With the QEMU
+ * device's fast MW path these stores go straight to B's RAM, so this is the
+ * isolation test for that path too.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
+#include <linux/kthread.h>
 #include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/pci.h>
@@ -347,6 +354,141 @@ static void test_teardown(dma_addr_t s, u8 *w, dma_addr_t w_dma)
 	setup_window(BUF_SIZE);
 }
 
+static uint min_cpu_mbps;
+module_param(min_cpu_mbps, uint, 0444);
+MODULE_PARM_DESC(min_cpu_mbps, "fail if CPU writes through the MW are slower (MB/s)");
+
+static void __iomem *mw0;
+static u32 *snap;
+
+/* Keeps storing nonzero values all over the first BUF_SIZE of MW0. */
+static int writer_fn(void *arg)
+{
+	u32 v = 1, off = 0;
+
+	while (!kthread_should_stop()) {
+		iowrite32(v++ | 1, mw0 + off);
+		off = (off + 64) % BUF_SIZE;
+		if (!(off % SZ_64K))
+			cond_resched();
+	}
+	return 0;
+}
+
+/* CPU write rate through MW0 until B sees the last word. */
+static void test_cpu_rate(void)
+{
+	u32 *w = (u32 *)win;
+	u32 mark = 0x600df00d;
+	unsigned long end;
+	ktime_t t0;
+	u64 ns, mbps;
+
+	memset(win, 0, BUF_SIZE);
+	memset(src, 0x3c, BUF_SIZE);
+	wmb();
+	t0 = ktime_get();
+	memcpy_toio(mw0, src, BUF_SIZE - 4);
+	iowrite32(mark, mw0 + BUF_SIZE - 4);
+	end = jiffies + 10 * HZ;
+	while (READ_ONCE(w[BUF_SIZE / 4 - 1]) != mark && time_before(jiffies, end))
+		cpu_relax();
+	ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
+	mbps = ns ? (u64)BUF_SIZE * 1000 / ns : 0;
+	pr_info("qntb_dmatest: CPU writes through MW0: %llu KB/s\n",
+		ns ? (u64)BUF_SIZE * 1000000 / ns : 0);
+	CHECK(w[BUF_SIZE / 4 - 1] == mark && !memchr_inv(win, 0x3c, BUF_SIZE - 4),
+	      "CPU write data", "mismatch");
+	if (min_cpu_mbps)
+		CHECK(mbps >= min_cpu_mbps, "CPU write rate",
+		      "%llu MB/s, want at least %u", mbps, min_cpu_mbps);
+}
+
+enum close_how { CLOSE_XLAT, CLOSE_SENDER_LINK, CLOSE_TARGET_BME, CLOSE_TARGET_RESET };
+
+/*
+ * A writes all the time from another CPU; @how closes the path, and from
+ * the moment the barrier read returns, B's memory must stay as it was.
+ */
+static void test_close_while_writing(enum close_how how, const char *name)
+{
+	struct task_struct *t;
+	bool arrived, changed;
+	u32 rdv;
+
+	memset(win, 0, BUF_SIZE);
+	wmb();
+	t = kthread_run(writer_fn, NULL, "qntb_writer");
+	if (IS_ERR(t)) {
+		CHECK(0, name, "no writer thread");
+		return;
+	}
+	msleep(50);
+	arrived = memchr_inv(win, 0, BUF_SIZE) != NULL;
+
+	switch (how) {
+	case CLOSE_XLAT:
+		wr(B, QNTB_REG_MW_BASE + QNTB_MW_XLAT_CTRL, 0);
+		barrier_rd(B);
+		break;
+	case CLOSE_SENDER_LINK:
+		wr(A, QNTB_REG_LINK_CTRL, 0);
+		barrier_rd(A);
+		break;
+	case CLOSE_TARGET_BME:
+		pci_clear_master(B->pdev);
+		barrier_rd(B);
+		break;
+	case CLOSE_TARGET_RESET:
+		wr(B, QNTB_REG_RESET, QNTB_RESET_KEY);
+		barrier_rd(B);
+		break;
+	}
+	memcpy(snap, win, BUF_SIZE);
+	msleep(100);
+	changed = memcmp(snap, win, BUF_SIZE) != 0;
+	rdv = ioread32(mw0);
+	kthread_stop(t);
+
+	CHECK(arrived && !changed, name, "%s, %s after the close",
+	      arrived ? "writes arrived" : "NO WRITES ARRIVED",
+	      changed ? "MEMORY CHANGED" : "unchanged");
+	if (how == CLOSE_XLAT || how == CLOSE_SENDER_LINK)
+		CHECK(rdv == ~0U, "MW read after close", "%#x", rdv);
+
+	/* back to an open window */
+	if (how == CLOSE_TARGET_BME)
+		pci_set_master(B->pdev);
+	if (how == CLOSE_SENDER_LINK || how == CLOSE_TARGET_RESET)
+		link_up();
+	setup_window(BUF_SIZE);
+}
+
+static void test_cpu_window(void)
+{
+	mw0 = pci_iomap_wc(A->pdev, 2, 0);
+	snap = kvmalloc(BUF_SIZE, GFP_KERNEL);
+	if (!mw0 || !snap) {
+		CHECK(0, "CPU window tests", "no mapping or memory");
+		goto out;
+	}
+	if (setup_window(BUF_SIZE) || link_up()) {
+		CHECK(0, "CPU window tests", "window or link");
+		goto out;
+	}
+	msleep(20);
+	test_cpu_rate();
+	test_close_while_writing(CLOSE_XLAT, "close XLAT while A writes");
+	test_close_while_writing(CLOSE_SENDER_LINK, "A link down while A writes");
+	test_close_while_writing(CLOSE_TARGET_BME, "B BME=0 while A writes");
+	test_close_while_writing(CLOSE_TARGET_RESET, "B reset while A writes");
+	test_cpu_rate();		/* the path works again afterwards */
+out:
+	kvfree(snap);
+	if (mw0)
+		pci_iounmap(A->pdev, mw0);
+}
+
 static void run_tests(void)
 {
 	struct device *dev = &A->pdev->dev;
@@ -507,6 +649,8 @@ static void run_tests(void)
 		dma_free_coherent(dev, BIG_SIZE, big_dst, big_dst_dma);
 	if (big_win)
 		dma_free_coherent(&B->pdev->dev, BIG_SIZE, big_win, big_win_dma);
+
+	test_cpu_window();
 
 	/* The device still answers on both ends */
 	CHECK(rd(A, QNTB_REG_MAGIC) == QNTB_MAGIC && rd(B, QNTB_REG_MAGIC) == QNTB_MAGIC,

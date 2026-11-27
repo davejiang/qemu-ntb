@@ -10,6 +10,8 @@
 #                   <dir>/a.sock and <dir>/b.sock both mean the link socket
 #                   <dir>/link.sock; end a listens, end b connects.
 #                   QNTB_OPTS adds device properties (e.g. msi-fwd=off).
+#                   FAST_MW=off uses the message path for windows (default
+#                   here: on; the device's own default is off).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,7 +52,7 @@ for s in "$SOCK" "${SOCK2:-}"; do
     [ -n "$s" ] || continue
     if [ "$NTB_IMPL" = qemu ]; then
         case "$(basename "$s")" in a.sock) srv=on ;; *) srv=off ;; esac
-        ARGS+=(-device "qntb,socket=$(dirname "$s")/link.sock,server=$srv${QNTB_OPTS:+,$QNTB_OPTS}")
+        ARGS+=(-device "qntb,socket=$(dirname "$s")/link.sock,server=$srv,fast-mw=${FAST_MW:-on}${QNTB_OPTS:+,$QNTB_OPTS}")
     else
         ARGS+=(-device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"path\":\"$s\",\"type\":\"unix\"}}")
     fi
