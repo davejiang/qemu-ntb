@@ -101,6 +101,9 @@ kernel's own module reproduced the oops (reverse check, by hand).
 
 Status: **reported** as https://gitlab.com/qemu-project/qemu/-/work_items/5002
 (2026-11-26), with a pointer in the migration series thread on qemu-devel.
+The maintainers agreed to a separate blocker until the series lands; a
+blocker patch was **sent** on 2026-11-27 (search lore.kernel.org/qemu-devel
+for "vfio-user: block migration").
 
 **Symptom.** A VM with a `vfio-user-pci` device attached to a vfio-user
 server that does not support migration can be live-migrated without a
