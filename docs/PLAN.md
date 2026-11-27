@@ -77,9 +77,11 @@ In this order, after P7:
    inbound and outbound windows, doorbells, DMA) that works on any Linux NTB
    hardware driver. First version: module, `segtool`, a two-VM test that
    passes with both implementations, tutorial and API reference.
-2. pushseg: a new `ntb` mapped backend on top of `ntb_seg`.
-3. gridlane: the demonstrator over pushseg's `ntb` backend, compared with TCP
-   and shared memory.
+2. pushseg: a new `ntb` mapped backend on top of `ntb_seg`. Done
+   (2026-11-27), tested between the VMs by ntb-lab's `t-pushseg.sh`.
+3. gridlane: the demonstrator over pushseg's `ntb` backend, compared with TCP.
+   Done (2026-11-27): ntb-lab's `t-gridlane.sh`, data plane on NTB, control
+   plane on TCP over a second NTB link; agrees with the reference.
 
 ## Open points
 
