@@ -23,15 +23,26 @@ There are two **ends** (sides): A and B. Each end is a PCI function in its
 own VM. The ends are symmetric; "local" means this function, "peer" means
 the other end.
 
-```
-   VM A                                             VM B
- ┌──────────────────────┐                  ┌──────────────────────┐
- │ BAR0 control          │  peer spad/db    │ BAR0 control          │
- │   PEER_SPAD[i] ───────┼─────────────────►│   SPAD[i]             │
- │   PEER_DB_SET ────────┼─────────────────►│   DB_STATUS → MSI-X   │
- │ MW BAR (outbound) ────┼── MW i ─────────►│ XLAT[i] → B memory    │
- │ XLAT[i] → A memory ◄──┼── MW i ──────────┼── MW BAR (outbound)   │
- └──────────────────────┘                  └──────────────────────┘
+```mermaid
+flowchart LR
+    subgraph A["VM A"]
+        direction TB
+        aps["BAR0: PEER_SPAD[i]"]
+        adb["BAR0: PEER_DB_SET"]
+        amw["MW BAR i (outbound)"]
+        ax["XLAT[i] → A's memory"]
+    end
+    subgraph B["VM B"]
+        direction TB
+        bs["SPAD[i]"]
+        bdb["DB_STATUS → MSI-X"]
+        bx["XLAT[i] → B's memory"]
+        bmw["MW BAR i (outbound)"]
+    end
+    aps -->|peer spad| bs
+    adb -->|peer doorbell| bdb
+    amw -->|MW i| bx
+    bmw -->|MW i| ax
 ```
 
 - **Scratchpad (spad):** 32-bit registers. A value one end writes to the

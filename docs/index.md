@@ -5,13 +5,17 @@ hosts get from an NTB adapter: memory windows into each other's RAM,
 doorbells, scratchpads and a DMA engine. The Linux NTB stack runs on it
 unmodified.
 
-```
-   VM A                                   VM B
- ┌──────────────┐    UNIX socket    ┌──────────────┐
- │ qntb (PCI)   │◄─────────────────►│ qntb (PCI)   │
- │ ntb_hw_qntb  │                   │ ntb_hw_qntb  │
- │ ntb_transport│                   │ ntb_transport│
- └──────────────┘                   └──────────────┘
+```mermaid
+flowchart LR
+    subgraph A["VM A"]
+        direction TB
+        a1["ntb_transport, ntb_netdev, ..."] --- a2["ntb_hw_qntb"] --- a3["qntb (PCI device)"]
+    end
+    subgraph B["VM B"]
+        direction TB
+        b1["ntb_transport, ntb_netdev, ..."] --- b2["ntb_hw_qntb"] --- b3["qntb (PCI device)"]
+    end
+    a3 <-->|UNIX socket| b3
 ```
 
 ## Why
