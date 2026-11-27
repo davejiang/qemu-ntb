@@ -41,4 +41,12 @@ if [ $rc -eq 0 ]; then
 else
     log "FAIL selftest with the fix: exit $rc: $(tail -n 2 /tmp/fixed.out | tr '\n' ' ')"; FAILS=$((FAILS + 1))
 fi
+# Parser checks (size 0 only frees the window, so no link is needed)
+modprobe ntb_tool
+F=/sys/kernel/debug/ntb_tool/$2/peer0/peer_mw_trans0
+if echo 0x1000:0 > $F 2>/dev/null; then log "PASS hex address accepted"
+else log "FAIL hex address rejected"; FAILS=$((FAILS + 1)); fi
+if echo -1:16384 > $F 2>/dev/null; then log "FAIL negative address accepted"; FAILS=$((FAILS + 1))
+else log "PASS negative address rejected"; fi
+rmmod ntb_tool
 log "RESULT: $FAILS failures"

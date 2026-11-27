@@ -1,20 +1,31 @@
 --- a/drivers/ntb/test/ntb_tool.c
 +++ b/drivers/ntb/test/ntb_tool.c
-@@ -928,7 +928,7 @@ static ssize_t tool_peer_mw_trans_write(
+@@ -927,7 +927,8 @@ static ssize_t tool_peer_mw_trans_write(
+ 	struct tool_mw *outmw = outmw_wrap->mw;
  	size_t buf_size, wsize;
  	char buf[TOOL_BUF_LEN];
- 	int ret, n;
--	u64 addr;
-+	long long addr;
+-	int ret, n;
++	char *addr_str, *size_str;
++	int ret;
+ 	u64 addr;
  
  	buf_size = min(size, (sizeof(buf) - 1));
- 	if (copy_from_user(buf, ubuf, buf_size))
-@@ -936,7 +936,7 @@ static ssize_t tool_peer_mw_trans_write(
+@@ -936,8 +937,16 @@ static ssize_t tool_peer_mw_trans_write(
  
  	buf[buf_size] = '\0';
  
 -	n = sscanf(buf, "%llu:%zu", &addr, &wsize);
-+	n = sscanf(buf, "%lli:%zu", &addr, &wsize);
- 	if (n != 2)
+-	if (n != 2)
++	size_str = buf;
++	addr_str = strsep(&size_str, ":");
++	if (!size_str)
++		return -EINVAL;
++
++	ret = kstrtou64(addr_str, 0, &addr);
++	if (ret)
++		return ret;
++
++	if (sscanf(size_str, "%zu", &wsize) != 1)
  		return -EINVAL;
  
+ 	tool_free_peer_mw(outmw->tc, outmw->widx);

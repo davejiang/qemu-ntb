@@ -7,8 +7,9 @@ searches), and check the project's contribution rules.
 
 ## 1. Linux: `ntb_tool` `peer_mw_trans` rejects hexadecimal addresses (v7.0-rc1 regression)
 
-Status: **sent** to the NTB maintainers and lists on 2026-11-26 (search
-lore.kernel.org/ntb for "accept hexadecimal addresses"), tracked by regzbot.
+Status: v1 **sent** 2026-11-26, tracked by regzbot; reviewed by Koichiro
+Den, who asked to keep rejecting a negative address. **v2 sent**
+2026-11-27 (search lore.kernel.org/ntb for "accept hexadecimal addresses").
 
 **Symptom.** `tools/testing/selftests/ntb/ntb_test.sh` stops in the MW tests
 with `echo: write error: Invalid argument`. It happens on every NTB hardware;
@@ -31,19 +32,10 @@ commit id and dates are the values the verifying agent read from the upstream
 git history; confirm with `git log -S'%llu:%zu' drivers/ntb/test/ntb_tool.c`
 before sending.)
 
-**Proposed fix** (`upstream/ntb_tool-hex/fix.diff`):
-
-```diff
--	u64 addr;
-+	long long addr;
- ...
--	n = sscanf(buf, "%llu:%zu", &addr, &wsize);
-+	n = sscanf(buf, "%lli:%zu", &addr, &wsize);
-```
-
-`addr` becomes `long long` so that the format and the argument type match,
-which was the point of 21fbdc4d0b1e (`-Wformat-signedness` stays quiet); it
-is passed on as `u64` as before.
+**Fix** (v2, `upstream/ntb_tool-hex/fix.diff`): split the input at `:` with
+`strsep()` and parse the address with `kstrtou64(…, 0, …)`, which accepts
+decimal and hexadecimal but not a negative value (v1 went back to `%lli`,
+which accepted `-1` as an address again).
 
 `%zu` is kept (that commit's `-1` → `SIZE_MAX` rationale stands). The other
 numeric inputs of `ntb_tool` (`%lli`, `kstrto*_from_user(…, 0)`) accept every
@@ -55,6 +47,7 @@ Recipients: the NTB maintainers (Jon Mason, Dave Jiang, Allen Hubbe),
 **Evidence.** `tests/p5-selftest-fix.sh`, in the same VM:
 1. unmodified `ntb_test.sh` + the kernel's `ntb_tool` → fails in the MW test,
 2. unmodified `ntb_test.sh` + `ntb_tool` with `fix.diff` applied → passes completely.
+3. with the fix, `-1:16384` is rejected.
 
 Meanwhile, the project's own test set (`tests/p5-selftest.sh`) converts the
 address to decimal with `$((…))` in the initramfs copy of the script; the
