@@ -43,5 +43,3 @@ nav:
       - Upstream notes: UPSTREAM-NOTES.md
       - Literature survey: LITERATURE.md
 
-not_in_nav: |
-  reviews/*
