@@ -26,6 +26,7 @@ one (`scripts/run-vm.sh` sets `fast-mw=on`); run the suite once more with
 | `p4-perf` | `ntb_perf`, CPU and DMA paths; a slow DMA path counts as a failure |
 | `p5-selftest` | Linux's own `ntb_test.sh` in a one-VM loopback, plus a count of delivered `ntb_msi` interrupts |
 | `p5-dma-adversarial` | `tests/kmod/qntb_dmatest.ko`: DMA error codes 1–8, HEAD rewind, closing a window during a copy, BAR0 access rules, translation checks, register latency during DMA; CPU writes through a window (rate and data), and four ways of closing the path while another CPU keeps writing (XLAT off, sender link down, target BME off, target reset): after the barrier read the target's memory must not change |
+| `p5-db64` | the same module with 64 doorbells: an 8-byte doorbell write raises one interrupt, two separate 32-bit writes raise two |
 | `p5-selftest-fix` | the unmodified selftest fails with the kernel's `ntb_tool` and passes with the fixed one (an upstream regression) |
 | `p5-ntb_tool-uaf` | the fix for an upstream `ntb_tool` crash on removal |
 | `p5-dmaengine-client` | `tests/kmod/qntb_dmaclient.ko`: the driver's dmaengine error paths |
@@ -67,7 +68,8 @@ Shared logic is in `scripts/lib-harness.sh`. A single test:
 test through `qntb.autorun` and synchronise through files in
 `out/share/sync`. Logs go to `out/logs/`, results to
 `out/share/result-{a,b}.txt`. `P3_MIB` and `TRANSPORT_PARAMS` are passed to
-the p3 test.
+the p3 test. `QNTB_OPTS` (QEMU device) and `NTBD_OPTS` (`ntbd`) pass extra
+device options, e.g. `QNTB_OPTS=doorbells=64 NTBD_OPTS=--doorbells=64`.
 
 ## Writing a test
 

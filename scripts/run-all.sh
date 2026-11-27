@@ -30,6 +30,7 @@ CASES=(
     "p5-selftest|single|tests/p5-selftest.sh|TIMEOUT=600"
     "p5-dma-adversarial|single|tests/p5-dma-adversarial.sh|"
     "p5-selftest-fix|single|tests/p5-selftest-fix.sh|TIMEOUT=600"
+    "p5-db64|single|tests/p5-dma-adversarial.sh|QNTB_OPTS=doorbells=64 NTBD_OPTS=--doorbells=64"
     "p5-ntb_tool-uaf|single|tests/p5-ntb_tool-uaf.sh|"
     "p5-dmaengine-client|single|tests/p5-dmaengine-client.sh|"
     "p5-reconnect|reconnect|tests/p5-reconnect.sh|"

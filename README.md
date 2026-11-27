@@ -31,7 +31,7 @@ The device is not tied to any real chip. It follows an open
 | QEMU device (`qemu/hw/misc/qntb.c`) | Works; passes the full test suite. Not part of upstream QEMU. |
 | vfio-user prototype (`ntbd/`) | Works with stock QEMU 11.1; no MSI forwarding. |
 | Linux driver (`driver/`) | All required NTB ops, spads, doorbell vectors, a dmaengine provider. |
-| Tests | 13 tests with the QEMU device (12 with `ntbd`), including the Linux selftest and fault injection. |
+| Tests | 14 tests with the QEMU device (13 with `ntbd`), including the Linux selftest, fault injection and isolation checks. |
 | Fast memory window path | Works with KVM and shared guest RAM: the peer's memory is mapped behind the window. Without it, window accesses fall back to messages. |
 
 Found along the way: two Linux `ntb_tool` bugs (fixes sent) and a QEMU

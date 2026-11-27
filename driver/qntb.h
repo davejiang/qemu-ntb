@@ -82,8 +82,15 @@ static inline u64 qr64(struct qntb_dev *q, u32 off)
 }
 
 /* For 64-bit doorbell registers: skip the high half when it can't matter. */
+/* One 8-byte write where possible: the device then treats it as one (SPEC §5.1). */
 static inline void qw64_db(struct qntb_dev *q, u32 off, u64 val)
 {
+#ifdef CONFIG_64BIT
+	if (q->db_hi && upper_32_bits(val)) {
+		writeq(val, q->regs + off);
+		return;
+	}
+#endif
 	qw(q, off, lower_32_bits(val));
 	if (q->db_hi && upper_32_bits(val))
 		qw(q, off + 4, upper_32_bits(val));

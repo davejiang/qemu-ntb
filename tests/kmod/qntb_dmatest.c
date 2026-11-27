@@ -16,6 +16,8 @@
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
+#include <linux/interrupt.h>
+#include <linux/io-64-nonatomic-lo-hi.h>
 #include <linux/kthread.h>
 #include <linux/ktime.h>
 #include <linux/module.h>
@@ -489,6 +491,79 @@ out:
 		pci_iounmap(A->pdev, mw0);
 }
 
+static atomic_t db_irqs;
+
+static irqreturn_t db_isr(int irq, void *data)
+{
+	atomic_inc(&db_irqs);
+	return IRQ_HANDLED;
+}
+
+/* Doorbell interrupts B gets for one way of ringing bits 0 and 32. */
+static int db_ring_count(bool one_write)
+{
+	u64 bits = BIT_ULL(0) | BIT_ULL(32);
+
+	wr(B, QNTB_REG_DB_STATUS, ~0U);
+	wr(B, QNTB_REG_DB_STATUS + 4, ~0U);
+	barrier_rd(B);
+	atomic_set(&db_irqs, 0);
+	if (one_write) {
+		writeq(bits, A->regs + QNTB_REG_PEER_DB_SET);
+	} else {
+		wr(A, QNTB_REG_PEER_DB_SET, lower_32_bits(bits));
+		barrier_rd(A);
+		msleep(20);		/* two separate events, not coalesced */
+		wr(A, QNTB_REG_PEER_DB_SET + 4, upper_32_bits(bits));
+	}
+	barrier_rd(A);
+	msleep(50);
+	return atomic_read(&db_irqs);
+}
+
+/*
+ * SPEC §5.1: an 8-byte doorbell write is one write, so it raises one
+ * interrupt per vector. Bits 0 and 32 share vector QNTB_VEC_DB_FIRST (with
+ * 4 doorbell vectors); two separate 32-bit writes raise it twice, which
+ * shows the count works. (A device that split the 8-byte write could still
+ * get away with one interrupt now and then, when the two halves arrive
+ * close enough together to be coalesced.)
+ */
+static void test_db64(void)
+{
+	struct pci_dev *pdev = B->pdev;
+	int irq, one, two;
+
+	if (!rd(A, QNTB_REG_DB_VALID + 4) || rd(B, QNTB_REG_DB_VEC_COUNT) != 4) {
+		pr_info("qntb_dmatest: SKIP 64-bit doorbell (needs doorbells=64, db-vectors=4)\n");
+		return;
+	}
+	if (pci_alloc_irq_vectors(pdev, 2, 2, PCI_IRQ_MSIX) != 2) {
+		CHECK(0, "64-bit doorbell", "no MSI-X");
+		return;
+	}
+	irq = pci_irq_vector(pdev, QNTB_VEC_DB_FIRST);
+	if (request_irq(irq, db_isr, 0, "qntb_dmatest-db", NULL)) {
+		CHECK(0, "64-bit doorbell", "request_irq");
+		pci_free_irq_vectors(pdev);
+		return;
+	}
+	wr(B, QNTB_REG_DB_MASK_CLR, ~0U);
+	wr(B, QNTB_REG_DB_MASK_CLR + 4, ~0U);
+	one = db_ring_count(true);
+	two = db_ring_count(false);
+	CHECK(one == 1, "64-bit doorbell write is one write", "%d interrupts", one);
+	CHECK(two == 2, "two 32-bit doorbell writes are two", "%d interrupts", two);
+	CHECK(rd(B, QNTB_REG_DB_STATUS) == 1 && rd(B, QNTB_REG_DB_STATUS + 4) == 1,
+	      "64-bit doorbell status", "%#x %#x", rd(B, QNTB_REG_DB_STATUS),
+	      rd(B, QNTB_REG_DB_STATUS + 4));
+	wr(B, QNTB_REG_DB_MASK_SET, ~0U);
+	wr(B, QNTB_REG_DB_MASK_SET + 4, ~0U);
+	barrier_rd(B);
+	free_irq(irq, NULL);
+	pci_free_irq_vectors(pdev);
+}
+
 static void run_tests(void)
 {
 	struct device *dev = &A->pdev->dev;
@@ -651,6 +726,7 @@ static void run_tests(void)
 		dma_free_coherent(&B->pdev->dev, BIG_SIZE, big_win, big_win_dma);
 
 	test_cpu_window();
+	test_db64();
 
 	/* The device still answers on both ends */
 	CHECK(rd(A, QNTB_REG_MAGIC) == QNTB_MAGIC && rd(B, QNTB_REG_MAGIC) == QNTB_MAGIC,

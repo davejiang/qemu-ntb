@@ -50,7 +50,9 @@ start_ntbd() {
         NTBD=""
         return 0
     fi
-    "$ROOT/ntbd/ntbd" "$@" "$RUN/a.sock" "$RUN/b.sock" > "$LOGS/ntbd.log" 2>&1 &
+    # NTBD_OPTS: extra ntbd options (word-split on purpose)
+    # shellcheck disable=SC2086
+    "$ROOT/ntbd/ntbd" ${NTBD_OPTS:-} "$@" "$RUN/a.sock" "$RUN/b.sock" > "$LOGS/ntbd.log" 2>&1 &
     NTBD=$!
     for _ in $(seq 50); do
         [ -S "$RUN/a.sock" ] && [ -S "$RUN/b.sock" ] && return 0
