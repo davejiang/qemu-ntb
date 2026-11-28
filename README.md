@@ -50,7 +50,8 @@ The device is not tied to any real chip. It follows an open
 ## What you can do with it
 
 - Develop and test NTB drivers and clients without hardware.
-- Run `ntb_netdev` and other NTB transports between two VMs.
+- Run `ntb_netdev` and other NTB transports between two VMs, or between
+  every two of several VMs (`scripts/run-mesh.sh`).
 - Test your own software on an NTB setup in CI: the prebuilt bundle needs
   no build, and the VMs run on GitHub's runners.
 - Use the link from ordinary programs: [ntb-lab](https://github.com/oguzhankynk/ntb-lab)
@@ -89,6 +90,7 @@ benchmark ([performance](docs/performance.md)).
 | vfio-user prototype (`ntbd/`) | Works with stock QEMU 11.1; no MSI forwarding. |
 | Linux driver (`driver/`) | All required NTB ops, spads, doorbell vectors, a dmaengine provider. |
 | Tests | 14 tests with the QEMU device (13 with `ntbd`), including the Linux selftest, fault injection and isolation checks. |
+| Meshes | `run-mesh.sh` starts 2 to 6 VMs with a link between every two (one NTB device per peer, as with an NTB switch); ntb-lab runs pushseg and gridlane on three. |
 | Releases | Each release is built from source and tested between two VMs on GitHub Actions; the bundle and the image come from that build. |
 
 Found along the way: two Linux `ntb_tool` bugs (fixes sent) and a QEMU
