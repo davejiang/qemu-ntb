@@ -1,6 +1,7 @@
 #!/bin/bash
 # Starts a guest VM.
 # Usage: scripts/run-vm.sh <name> [socket] [-- extra qemu arguments]
+#   (more NTB ends: SOCK2, SOCKS; see below)
 #   scripts/run-vm.sh a /tmp/qntb-a.sock
 # Console: serial port on stdio (quit: Ctrl-A X).
 #
@@ -55,8 +56,10 @@ if [ -z "${NO_SHARE:-}" ]; then
     ARGS+=(-fsdev "local,id=fs0,path=$ROOT/out/share,security_model=none"
            -device virtio-9p-pci,fsdev=fs0,mount_tag=qntbshare)
 fi
-# One or two NTB ends: SOCK, plus the SOCK2 environment variable
-for s in "$SOCK" "${SOCK2:-}"; do
+# NTB ends: SOCK, plus SOCK2 and SOCKS (space-separated) from the environment,
+# in this order (the guest sees them at consecutive PCI slots)
+# shellcheck disable=SC2086
+for s in "$SOCK" "${SOCK2:-}" ${SOCKS:-}; do
     [ -n "$s" ] || continue
     if [ "$NTB_IMPL" = qemu ]; then
         case "$(basename "$s")" in a.sock) srv=on ;; *) srv=off ;; esac
@@ -65,5 +68,13 @@ for s in "$SOCK" "${SOCK2:-}"; do
         ARGS+=(-device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"path\":\"$s\",\"type\":\"unix\"}}")
     fi
 done
+
+# MESH_NET=<group port>: a virtio-net NIC on an L2 network shared by every VM
+# started with the same port (UDP multicast on the host's loopback); MAC from
+# MESH_MAC. For traffic that should not use the NTB links (control planes).
+if [ -n "${MESH_NET:-}" ]; then
+    ARGS+=(-netdev "socket,id=mesh,mcast=239.255.42.1:$MESH_NET,localaddr=127.0.0.1"
+           -device "virtio-net-pci,netdev=mesh,mac=${MESH_MAC:-52:54:00:42:00:01}")
+fi
 
 exec "$QEMU" "${ARGS[@]}" "$@"
