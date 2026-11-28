@@ -85,4 +85,4 @@ qemu-system-x86_64 ... -device qntb,socket=/tmp/ntb.sock             # VM B
 
 Each part carries its own license in its SPDX headers: the QEMU device is
 GPL-2.0-or-later, the Linux driver and test modules GPL-2.0-only, `ntbd`
-and the tools MIT. See [LICENSE](LICENSE).
+and the tools MIT. See [LICENSING.md](LICENSING.md).
