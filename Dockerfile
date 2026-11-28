@@ -4,7 +4,7 @@
 # Built by .github/workflows/release.yml from out/<bundle>.tar.xz.
 FROM ubuntu:22.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        libglib2.0-0 libpixman-1-0 libslirp0 tmux xz-utils && \
+        libglib2.0-0 libpixman-1-0 libslirp0 libpng16-16 libjpeg-turbo8 tmux xz-utils && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /qemu-ntb
 COPY scripts scripts

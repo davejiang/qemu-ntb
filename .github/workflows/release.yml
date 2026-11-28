@@ -1,6 +1,6 @@
 # Builds QEMU with qntb, the guest kernel, the driver and the initramfs from
 # source, runs two tests between two VMs, and publishes the prebuilt bundle
-# (release asset) and a container image (ghcr.io/<owner>/qemu-ntb).
+# (release asset); then image.yml makes the container image from it.
 name: release
 on:
   push:
@@ -10,8 +10,8 @@ on:
       version: { description: "bundle version, e.g. 1.0.1", required: true }
       publish: { description: "upload to the release and the registry", type: boolean, default: false }
 permissions:
+  actions: write
   contents: write
-  packages: write
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -71,13 +71,5 @@ jobs:
           gh release upload "v$VERSION" --clobber out/qemu-ntb-$VERSION-x86_64-linux.tar.xz*
       - name: Container image
         if: env.PUBLISH == 'true'
-        run: |
-          IMG=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/qemu-ntb
-          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build --build-arg BUNDLE="qemu-ntb-$VERSION-x86_64-linux.tar.xz" \
-            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
-            -t "$IMG:$VERSION" -t "$IMG:latest" .
-          docker run --rm --device /dev/kvm -e NTB_IMPL=qemu "$IMG:$VERSION" \
-            bash -c "TIMEOUT=300 scripts/run-pair.sh tests/p2-basic.sh"
-          docker push "$IMG:$VERSION"
-          docker push "$IMG:latest"
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run image.yml --ref "${{ github.ref_name }}" -f version="$VERSION"

@@ -1,0 +1,44 @@
+# Container image ghcr.io/<owner>/qemu-ntb from a release's prebuilt bundle
+# (release.yml starts it after uploading the bundle).
+name: image
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "release version, e.g. 1.0.1", required: true }
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ github.event.inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bundle
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p out
+          gh release download "v$VERSION" -D out -p "qemu-ntb-$VERSION-x86_64-linux.tar.xz*"
+          (cd out && sha256sum -c "qemu-ntb-$VERSION-x86_64-linux.tar.xz.sha256")
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build, test, push
+        run: |
+          IMG=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/qemu-ntb
+          docker build --build-arg BUNDLE="qemu-ntb-$VERSION-x86_64-linux.tar.xz" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.description="Two VMs on a virtual PCIe NTB (qemu-ntb $VERSION)" \
+            --label org.opencontainers.image.licenses="GPL-2.0-only AND MIT" \
+            -t "$IMG:$VERSION" -t "$IMG:latest" .
+          docker run --rm --device /dev/kvm "$IMG:$VERSION" \
+            bash -c "NTB_IMPL=qemu TIMEOUT=300 scripts/run-pair.sh tests/p2-basic.sh"
+          docker run --rm "$IMG:$VERSION" \
+            bash -c "NTB_IMPL=qemu TIMEOUT=600 scripts/run-pair.sh tests/p2-basic.sh"
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMG:$VERSION"
+          docker push "$IMG:latest"
