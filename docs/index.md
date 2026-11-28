@@ -9,7 +9,7 @@ unmodified.
 docker run --rm -it --device /dev/kvm ghcr.io/oguzhankynk/qemu-ntb
 ```
 
-![Two VMs side by side: VM a pings VM b, fetches a web page from it and sends 64 MiB with a matching checksum, all over ntb_netdev on the virtual NTB](images/demo.svg)
+![Two VMs on one virtual NTB: VM a pings VM b, fetches a web page from it and sends 64 MiB with a matching checksum, all over ntb_netdev on the virtual NTB](images/demo.svg)
 
 Two VMs open side by side, with an IP network over the virtual NTB. No build
 needed; [getting started](getting-started.md) has the other ways in.

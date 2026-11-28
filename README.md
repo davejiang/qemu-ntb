@@ -15,7 +15,7 @@ kernel selftest work in VMs, without NTB hardware.
 docker run --rm -it --device /dev/kvm ghcr.io/oguzhankynk/qemu-ntb
 ```
 
-![Two VMs side by side: VM a pings VM b, fetches a web page from it and sends 64 MiB with a matching checksum, all over ntb_netdev on the virtual NTB](docs/images/demo.svg)
+![Two VMs on one virtual NTB: VM a pings VM b, fetches a web page from it and sends 64 MiB with a matching checksum, all over ntb_netdev on the virtual NTB](docs/images/demo.svg)
 
 That is the whole setup: two VMs open side by side, joined by the virtual
 NTB, with an IP network over it (`ntb_transport` + `ntb_netdev`). Try
