@@ -14,6 +14,9 @@ KPAT='BUG:|WARNING:|Oops|Kernel panic|general protection fault|Call Trace:'
 KPAT+='|sleeping function called|possible circular locking|possible recursive locking'
 KPAT+='|inconsistent lock state|blocked for more than|soft lockup|hard LOCKUP'
 KPAT+='|rcu: INFO|self-detected stall|UBSAN:|KFENCE:|KASAN:|list_add corruption|list_del corruption'
+# Not bugs: boot notes about the host CPU's vulnerabilities and mitigations
+# (on some CI hosts: "Speculative Return Stack Overflow: WARNING: ...")
+KIGNORE='admin-guide/hw-vuln/'
 
 harness_fail() {
     echo "=== FAILURE: $*"
@@ -88,9 +91,9 @@ check_vm_rc() {
 
 check_kernel_log() {
     local name=$1
-    if grep -qE "$KPAT" "$LOGS/vm-$name.log"; then
+    if grep -E "$KPAT" "$LOGS/vm-$name.log" | grep -qvF "$KIGNORE"; then
         harness_fail "VM $name: kernel warning"
-        grep -E -m 8 "$KPAT" "$LOGS/vm-$name.log"
+        grep -E "$KPAT" "$LOGS/vm-$name.log" | grep -vF "$KIGNORE" | head -n 8
     fi
 }
 

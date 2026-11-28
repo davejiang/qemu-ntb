@@ -49,7 +49,7 @@ jobs:
       - name: Test between two VMs
         run: |
           for t in p2-basic p2-pingpong; do
-            NTB_IMPL=qemu TIMEOUT=300 scripts/run-pair.sh tests/$t.sh || { tail -50 out/logs/*.log; exit 1; }
+            NTB_IMPL=qemu TIMEOUT=300 scripts/run-pair.sh tests/$t.sh || { for l in out/logs/*.log; do tail -n 50 "$l"; done; exit 1; }
           done
       - name: Bundle
         run: scripts/package-prebuilt.sh "$VERSION"
