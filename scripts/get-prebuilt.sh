@@ -6,7 +6,7 @@
 # Usage: scripts/get-prebuilt.sh [version]          (default: 1.0.1)
 #        scripts/get-prebuilt.sh --file <bundle.tar.xz>
 # Needs x86-64 Linux with glibc 2.35 or later, and glib, pixman and slirp
-# (Debian/Ubuntu: libglib2.0-0 libpixman-1-0 libslirp0).
+# (Debian/Ubuntu: libglib2.0-0 libpixman-1-0 libslirp0), curl and xz.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

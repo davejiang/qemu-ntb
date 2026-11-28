@@ -58,7 +58,7 @@ Windows, a VM without nested virtualization) the VMs run under emulation:
 slower, but everything works. Leave with `poweroff -f` in both VMs.
 
 Or in a checkout, without building anything (glibc 2.35+, and
-`libglib2.0-0 libpixman-1-0 libslirp0 tmux`):
+`libglib2.0-0 libpixman-1-0 libslirp0 tmux curl xz-utils`):
 
 ```sh
 git clone https://github.com/oguzhankynk/qemu-ntb && cd qemu-ntb
