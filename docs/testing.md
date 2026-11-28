@@ -62,6 +62,7 @@ build (`third_party/build/linux-kasan`) is used for upstream bug reports.
 | `run-single.sh` | one VM with both ends (loopback) |
 | `run-reconnect.sh` | two VMs; B is killed and restarted |
 | `run-stall.sh` | two VMs; B is stopped and continued |
+| `run-mesh.sh <n>` | n VMs (2 to 6), an NTB link between every two |
 
 Shared logic is in `scripts/lib-harness.sh`. A single test:
 `NTB_IMPL=qemu scripts/run-pair.sh tests/p2-basic.sh`. The guests run the
@@ -70,6 +71,22 @@ test through `qntb.autorun` and synchronise through files in
 `out/share/result-{a,b}.txt`. `P3_MIB` and `TRANSPORT_PARAMS` are passed to
 the p3 test. `QNTB_OPTS` (QEMU device) and `NTBD_OPTS` (`ntbd`) pass extra
 device options, e.g. `QNTB_OPTS=doorbells=64 NTBD_OPTS=--doorbells=64`.
+
+### A mesh of VMs
+
+`scripts/run-mesh.sh 3 tests/m1-mesh.sh` starts VMs a, b and c with a link
+between every two: each VM gets one NTB device per peer, at consecutive PCI
+slots in peer order, and `out/share/mesh.txt` lists every VM's peers in that
+order. With the QEMU device the links are direct; with `ntbd` there is one
+`ntbd` per link. `MESH_NET=1` also joins the VMs on a virtio-net network
+(UDP multicast on the host's loopback) for traffic that should not use the
+links, such as a control plane. `tests/m1-mesh.sh` checks every link, the
+scratchpads of every peer on the right device and that network. It passes
+with both implementations, and with four VMs.
+
+This is how an NTB switch with one device per peer, or a set of two-port
+NTB cards, looks to a node. [ntb-lab](https://github.com/oguzhankynk/ntb-lab)
+runs its mesh tests (shared memory, pushseg, gridlane) on it.
 
 ## Writing a test
 
