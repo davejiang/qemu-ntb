@@ -44,14 +44,43 @@ The device is not tied to any real chip. It follows an open
 Found along the way: two Linux `ntb_tool` bugs (fixes sent) and a QEMU
 vfio-user migration bug (reported). See [Upstream notes](docs/UPSTREAM-NOTES.md).
 
-## Quick start
+## Try it in a minute
+
+With Docker (or Podman) on an x86-64 Linux host:
 
 ```sh
-scripts/build-qemu.sh                    # QEMU 11.1.3 with the qntb device
-# build the guest kernel and driver: docs/getting-started.md
-NTB_IMPL=qemu scripts/run-all.sh         # all tests
-NTB_IMPL=qemu scripts/demo.sh            # two VMs side by side in tmux
+docker run --rm -it --device /dev/kvm ghcr.io/oguzhankynk/qemu-ntb
 ```
+
+Two VMs open side by side in tmux, joined by the virtual NTB, with an IP
+network over it (`ping 10.99.0.2`). Without `--device /dev/kvm` (macOS,
+Windows, a VM without nested virtualization) the VMs run under emulation:
+slower, but everything works. Leave with `poweroff -f` in both VMs.
+
+Or in a checkout, without building anything (glibc 2.35+, and
+`libglib2.0-0 libpixman-1-0 libslirp0 tmux`):
+
+```sh
+git clone https://github.com/oguzhankynk/qemu-ntb && cd qemu-ntb
+scripts/get-prebuilt.sh                  # QEMU with qntb, guest kernel, driver
+scripts/demo.sh                          # the same two VMs
+NTB_IMPL=qemu scripts/run-pair.sh tests/p2-basic.sh   # a test between them
+```
+
+The bundle also has a kit to build kernel modules for the guest kernel, so
+[ntb-lab](https://github.com/oguzhankynk/ntb-lab) works with it as is.
+
+## Building from source
+
+```sh
+scripts/fetch-sources.sh                 # QEMU 11.1.3 and Linux 7.3.6, checksums pinned
+scripts/build-qemu.sh                    # QEMU with the qntb device
+scripts/build-kernel.sh                  # the guest kernel
+make -C driver && scripts/mkinitramfs.sh # driver and initramfs
+NTB_IMPL=qemu scripts/run-all.sh         # all tests
+```
+
+Details, and the `ntbd` prototype: [getting started](docs/getting-started.md).
 
 Two VMs by hand:
 

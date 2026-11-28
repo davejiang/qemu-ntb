@@ -1,10 +1,41 @@
 # Getting started
 
-This page builds everything from source and brings up a link between two
+## Without building
+
+The quickest way is the container image, which has everything prebuilt:
+
+```sh
+docker run --rm -it --device /dev/kvm ghcr.io/oguzhankynk/qemu-ntb
+```
+
+It opens two VMs in tmux with `ntb_netdev` between them (see
+[demo](#first-link) below for what to try). Without `/dev/kvm` the VMs run
+under TCG, QEMU's CPU emulation.
+
+In a checkout, `scripts/get-prebuilt.sh` downloads the same bundle from the
+GitHub release (and checks its SHA-256 sum) and unpacks it where a source
+build would put things:
+
+| Path | Contents |
+|---|---|
+| `third_party/install-qntb/` | QEMU 11.1.3 with qntb (x86-64 system emulator) |
+| `third_party/build/linux/arch/x86/boot/bzImage` | guest kernel 7.3.6 |
+| `third_party/kbuild/` | kit to build modules for that kernel (`make -C third_party/kbuild M=...`) |
+| `out/initramfs.cpio.gz` | guest initramfs (busybox, the kernel's NTB modules) |
+| `driver/ntb_hw_qntb.ko` | the guest driver |
+
+Then `scripts/demo.sh`, `scripts/run-pair.sh` and `scripts/run-single.sh`
+work with the QEMU device; `driver/` and `tests/kmod/` build against the
+kit. `run-all.sh` and `ntbd` still need a source build. The bundle is
+built and tested by `.github/workflows/release.yml`.
+
+## From source
+
+This section builds everything from source and brings up a link between two
 VMs. It assumes an x86-64 Linux host with KVM (`/dev/kvm`). It was written on
 Ubuntu 22.04 (also under WSL2) with GCC 11.
 
-## What gets built
+### What gets built
 
 | Part | Where | Needed for |
 |---|---|---|
@@ -16,7 +47,7 @@ Ubuntu 22.04 (also under WSL2) with GCC 11.
 
 If you only want the QEMU device, you can skip libvfio-user and `ntbd`.
 
-## Sources
+### Sources
 
 Everything third-party lives under `third_party/`. Source trees there are
 never modified; builds are out of tree.
@@ -28,13 +59,14 @@ never modified; builds are out of tree.
 | libvfio-user | git `1380c47c14632afc180168f995e72470ad323aba` | GitHub `nutanix/libvfio-user`, commit pinned (no signed releases) |
 | meson | 1.12.1 | pip, in `third_party/tools/venv` |
 
-Unpack QEMU to `third_party/src/qemu-11.1.3` and Linux to
+`scripts/fetch-sources.sh` downloads both, checks the sums above and
+unpacks QEMU to `third_party/src/qemu-11.1.3` and Linux to
 `third_party/src/linux-7.3.6`.
 
 System packages: `libglib2.0-dev libpixman-1-dev libjson-c-dev libslirp-dev
 libcmocka-dev busybox-static`.
 
-## Build
+### Build
 
 ```sh
 TP=third_party
@@ -43,6 +75,7 @@ TP=third_party
 scripts/build-qemu.sh
 
 # Guest kernel: defconfig + kvm_guest.config + NTB and debug options
+# (scripts/build-kernel.sh does these four commands)
 make -C $TP/src/linux-7.3.6 O=$PWD/$TP/build/linux defconfig kvm_guest.config
 $TP/src/linux-7.3.6/scripts/config --file $TP/build/linux/.config \
     -e PCI_MSI -e DEBUG_FS -e DMADEVICES -e DMA_ENGINE \
@@ -65,7 +98,7 @@ scripts/mkinitramfs.sh      # out/initramfs.cpio.gz
 and builds it. Run it again after changing `qntb.c`; it rebuilds only what
 changed.
 
-### For the `ntbd` prototype
+#### For the `ntbd` prototype
 
 ```sh
 mkdir -p $TP/build/qemu && cd $TP/build/qemu
