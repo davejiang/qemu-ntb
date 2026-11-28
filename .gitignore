@@ -24,3 +24,4 @@ tests/kmod/modules.order
 upstream/*/build/*
 !upstream/*/build/Kbuild
 site/
+PREBUILT

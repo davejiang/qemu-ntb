@@ -1,0 +1,83 @@
+# Builds QEMU with qntb, the guest kernel, the driver and the initramfs from
+# source, runs two tests between two VMs, and publishes the prebuilt bundle
+# (release asset) and a container image (ghcr.io/<owner>/qemu-ntb).
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version: { description: "bundle version, e.g. 1.0.1", required: true }
+      publish: { description: "upload to the release and the registry", type: boolean, default: false }
+permissions:
+  contents: write
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ github.event.inputs.version || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || github.event.inputs.publish == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison bc libelf-dev libssl-dev \
+            python3-venv ninja-build pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev \
+            busybox-static kmod file cpio
+      - name: Sources
+        run: scripts/fetch-sources.sh
+      - name: QEMU
+        run: scripts/build-qemu.sh
+      - name: Guest kernel
+        run: scripts/build-kernel.sh
+      - name: Driver and initramfs
+        run: |
+          make -C driver
+          gcc -O2 -static -o tests/tools/tcpblast tests/tools/tcpblast.c
+          scripts/mkinitramfs.sh
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test between two VMs
+        run: |
+          for t in p2-basic p2-pingpong; do
+            NTB_IMPL=qemu TIMEOUT=300 scripts/run-pair.sh tests/$t.sh || { tail -50 out/logs/*.log; exit 1; }
+          done
+      - name: Bundle
+        run: scripts/package-prebuilt.sh "$VERSION"
+      - name: Test the bundle in a fresh checkout
+        run: |
+          git clone -q . /tmp/fresh
+          /tmp/fresh/scripts/get-prebuilt.sh --file "out/qemu-ntb-$VERSION-x86_64-linux.tar.xz"
+          cd /tmp/fresh && NTB_IMPL=qemu TIMEOUT=300 scripts/run-pair.sh tests/p2-basic.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemu-ntb-${{ env.VERSION }}
+          path: out/qemu-ntb-*-x86_64-linux.tar.xz*
+      - name: Release asset
+        if: env.PUBLISH == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view "v$VERSION" > /dev/null 2>&1 ||
+            gh release create "v$VERSION" --title "qemu-ntb $VERSION" --notes "Prebuilt bundle: see docs/getting-started.md."
+          gh release upload "v$VERSION" --clobber out/qemu-ntb-$VERSION-x86_64-linux.tar.xz*
+      - name: Container image
+        if: env.PUBLISH == 'true'
+        run: |
+          IMG=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/qemu-ntb
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build --build-arg BUNDLE="qemu-ntb-$VERSION-x86_64-linux.tar.xz" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMG:$VERSION" -t "$IMG:latest" .
+          docker run --rm --device /dev/kvm -e NTB_IMPL=qemu "$IMG:$VERSION" \
+            bash -c "TIMEOUT=300 scripts/run-pair.sh tests/p2-basic.sh"
+          docker push "$IMG:$VERSION"
+          docker push "$IMG:latest"

@@ -12,12 +12,18 @@ RUN="${XDG_RUNTIME_DIR:-/tmp}/qntb-demo"
 SHARE="$ROOT/out/share"
 LOG="$ROOT/out/demo"
 
-NTB_IMPL="${NTB_IMPL:-ntbd}"
+if [ -f "$ROOT/PREBUILT" ]; then
+    # a prebuilt bundle (scripts/get-prebuilt.sh): the QEMU device, nothing to build
+    NTB_IMPL="${NTB_IMPL:-qemu}"
+    [ "$NTB_IMPL" = qemu ] || { echo "the prebuilt bundle has the QEMU device only" >&2; exit 1; }
+else
+    NTB_IMPL="${NTB_IMPL:-ntbd}"
+    [ "$NTB_IMPL" = qemu ] || make -s -C "$ROOT/ntbd"
+    make -s -C "$ROOT/driver" > /dev/null
+    gcc -O2 -static -o "$ROOT/tests/tools/tcpblast" "$ROOT/tests/tools/tcpblast.c"
+    "$ROOT/scripts/mkinitramfs.sh" > /dev/null
+fi
 export NTB_IMPL
-[ "$NTB_IMPL" = qemu ] || make -s -C "$ROOT/ntbd"
-make -s -C "$ROOT/driver" > /dev/null
-gcc -O2 -static -o "$ROOT/tests/tools/tcpblast" "$ROOT/tests/tools/tcpblast.c"
-"$ROOT/scripts/mkinitramfs.sh" > /dev/null
 
 tmux kill-session -t $SESSION 2>/dev/null || true
 # ntbd of a previous demo (by PID file, not by pattern: pkill -f also matches itself)

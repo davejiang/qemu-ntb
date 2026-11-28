@@ -1,0 +1,11 @@
+*
+!scripts
+!demo
+!tests
+!LICENSING.md
+!LICENSE-GPL-2.0
+!LICENSE-MIT
+!README.md
+!out/*.tar.xz
+tests/kmod/*.ko
+tests/kmod/*.o

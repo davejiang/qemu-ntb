@@ -33,8 +33,16 @@ if [ $# -gt 0 ] && [ "$1" != "--" ]; then SOCK="$1"; shift; fi
 MEM="${MEM:-1G}"
 mkdir -p "$ROOT/out/share"
 
+# Without access to KVM (a container without /dev/kvm, a VM without nested
+# virtualization), or with NO_KVM=1, QEMU emulates the CPU: everything
+# works, only slower.
+ACCEL=(-machine q35,accel=kvm -cpu host)
+if [ ! -w /dev/kvm ] || [ -n "${NO_KVM:-}" ]; then
+    echo "run-vm.sh: no access to /dev/kvm, using TCG (slow)" >&2
+    ACCEL=(-machine q35,accel=tcg -cpu max)
+fi
 ARGS=(
-    -machine q35,accel=kvm -cpu host -smp 2
+    "${ACCEL[@]}" -smp 2
     # Shared memory so that the vfio-user server can access guest RAM
     -object "memory-backend-memfd,id=ram0,size=$MEM,share=on"
     -machine memory-backend=ram0 -m "$MEM"
