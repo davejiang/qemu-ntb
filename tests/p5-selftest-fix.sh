@@ -46,7 +46,18 @@ modprobe ntb_tool
 F=/sys/kernel/debug/ntb_tool/$2/peer0/peer_mw_trans0
 if echo 0x1000:0 > $F 2>/dev/null; then log "PASS hex address accepted"
 else log "FAIL hex address rejected"; FAILS=$((FAILS + 1)); fi
-if echo -1:16384 > $F 2>/dev/null; then log "FAIL negative address accepted"; FAILS=$((FAILS + 1))
-else log "PASS negative address rejected"; fi
+for bad in -1:16384 0x1000:-1 0x1000:16384x 0x1000: 0x1000 :16384; do
+    if echo "$bad" > $F 2>/dev/null; then log "FAIL '$bad' accepted"; FAILS=$((FAILS + 1))
+    else log "PASS '$bad' rejected"; fi
+done
+# a hexadecimal size is a size, not 0: either the window is mapped with it,
+# or the write fails; it must not "succeed" with nothing mapped
+if echo 0x1000:0x1000 > $F 2>/dev/null; then
+    if grep -q "Window Size.*0x0*1000$" $F; then log "PASS hex size 0x1000 maps 4096 bytes"
+    else log "FAIL 0x1000:0x1000 accepted without mapping 0x1000 bytes"; FAILS=$((FAILS + 1)); fi
+    echo 0:0 > $F
+else
+    log "PASS 0x1000:0x1000 refused by the device, not taken for size 0"
+fi
 rmmod ntb_tool
 log "RESULT: $FAILS failures"
