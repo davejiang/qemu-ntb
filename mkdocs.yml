@@ -1,5 +1,6 @@
 site_name: qemu-ntb
 site_description: A virtual PCIe NTB for QEMU that runs the Linux NTB stack unmodified
+site_url: https://oguzhankynk.github.io/qemu-ntb/
 repo_url: https://github.com/oguzhankynk/qemu-ntb
 edit_uri: edit/main/docs/
 docs_dir: docs
