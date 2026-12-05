@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-KSRC="$ROOT/third_party/src/linux-7.3.6"
+KSRC="${KSRC:-$ROOT/third_party/src/linux-7.3.6}"
 # KBUILD: kernel build to take modules from; INITRD_NAME: output name
 KBUILD="${KBUILD:-$ROOT/third_party/build/linux}"
 OUT="$ROOT/out"

@@ -32,6 +32,7 @@ if [ $# -gt 0 ] && [ "$1" != "--" ]; then SOCK="$1"; shift; fi
 [ "${1:-}" = "--" ] && shift
 
 MEM="${MEM:-1G}"
+# SMP: vCPUs per guest (more CPUs widen race windows in stress tests)
 mkdir -p "$ROOT/out/share"
 
 # Without access to KVM (a container without /dev/kvm, a VM without nested
@@ -43,7 +44,7 @@ if [ ! -w /dev/kvm ] || [ -n "${NO_KVM:-}" ]; then
     ACCEL=(-machine q35,accel=tcg -cpu max)
 fi
 ARGS=(
-    "${ACCEL[@]}" -smp 2
+    "${ACCEL[@]}" -smp "${SMP:-2}"
     # Shared memory so that the vfio-user server can access guest RAM
     -object "memory-backend-memfd,id=ram0,size=$MEM,share=on"
     -machine memory-backend=ram0 -m "$MEM"
