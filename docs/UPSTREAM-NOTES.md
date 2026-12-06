@@ -7,9 +7,11 @@ searches), and check the project's contribution rules.
 
 ## 1. Linux: `ntb_tool` `peer_mw_trans` rejects hexadecimal addresses (v7.0-rc1 regression)
 
-Status: v1 **sent** 2026-11-26, tracked by regzbot; reviewed by Koichiro
-Den, who asked to keep rejecting a negative address. **v2 sent**
-2026-11-27 (search lore.kernel.org/ntb for "accept hexadecimal addresses").
+Status: **v3 sent** 2026-12-01, with Reviewed-by from Koichiro Den and
+Dave Jiang; waiting for the NTB tree (search lore.kernel.org/ntb for
+"accept hexadecimal addresses"). v1 (2026-11-26) was tracked by regzbot;
+review asked to keep rejecting a negative address (v2) and to parse the
+size the same way (v3).
 
 **Symptom.** `tools/testing/selftests/ntb/ntb_test.sh` stops in the MW tests
 with `echo: write error: Invalid argument`. It happens on every NTB hardware;
@@ -32,10 +34,11 @@ commit id and dates are the values the verifying agent read from the upstream
 git history; confirm with `git log -S'%llu:%zu' drivers/ntb/test/ntb_tool.c`
 before sending.)
 
-**Fix** (v2, `upstream/ntb_tool-hex/fix.diff`): split the input at `:` with
-`strsep()` and parse the address with `kstrtou64(…, 0, …)`, which accepts
-decimal and hexadecimal but not a negative value (v1 went back to `%lli`,
-which accepted `-1` as an address again).
+**Fix** (v3): split the input at `:` with `strsep()` and parse the address
+and the size with base 0 (`kstrtou64(…, 0, …)`), which accepts decimal and
+hexadecimal but not a negative value (v1 went back to `%lli`, which
+accepted `-1` as an address again). `upstream/ntb_tool-hex/fix.diff` is v2,
+which parsed only the address with base 0.
 
 `%zu` is kept (that commit's `-1` → `SIZE_MAX` rationale stands). The other
 numeric inputs of `ntb_tool` (`%lli`, `kstrto*_from_user(…, 0)`) accept every
@@ -55,8 +58,10 @@ source tree is not modified.
 
 ## 2. Linux: use-after-free when removing `ntb_tool` (since v4.16)
 
-Status: **sent** to the NTB maintainers and lists on 2026-11-26 (search
-lore.kernel.org/ntb for "fix use-after-free of memory window debugfs").
+Status: **sent** to the NTB maintainers and lists on 2026-11-26, with
+Reviewed-by and Tested-by from Koichiro Den; waiting for the NTB tree
+(search lore.kernel.org/ntb for "fix use-after-free of memory window
+debugfs").
 
 **Symptom.** If `ntb_tool` is removed (rmmod, or the NTB device goes away)
 while an inbound (`mw_trans<N>`) or outbound (`peer_mw_trans<N>`) memory
@@ -99,11 +104,11 @@ kernel's own module reproduced the oops (reverse check, by hand).
 
 ## 3. QEMU: the vfio-user device does not block migration
 
-Status: **reported** as https://gitlab.com/qemu-project/qemu/-/work_items/5002
-(2026-11-26), with a pointer in the migration series thread on qemu-devel.
-The maintainers agreed to a separate blocker until the series lands; a
-blocker patch was **sent** on 2026-11-27 (search lore.kernel.org/qemu-devel
-for "vfio-user: block migration").
+Status: **fixed in QEMU master** by a1fbdb9361f1 ("vfio-user: block
+migration", 2026-12-02, through the vfio pull request, Cc qemu-stable).
+Reported as https://gitlab.com/qemu-project/qemu/-/work_items/5002
+(2026-11-26, now closed); the maintainers agreed to a separate blocker until
+the migration series lands.
 
 **Symptom.** A VM with a `vfio-user-pci` device attached to a vfio-user
 server that does not support migration can be live-migrated without a
@@ -131,3 +136,24 @@ smallest fix.
 **Impact on this project.** ntbd cannot block migration on its side (QEMU does
 not ask the server). The QEMU-internal device (P7) uses
 `migrate_add_blocker()`.
+
+## 4. Linux: `ntb_transport` teardown fixes (testing someone else's series)
+
+Status: **Tested-by sent** 2026-12-06 to Koichiro Den's "[PATCH v4 00/15]
+NTB: ntb_transport: Miscellaneous fixes" (search lore.kernel.org/ntb for the
+title). Without the series the teardown tests reproduce the bugs it fixes
+(use-after-frees in link cleanup, unbind under load and rmmod, a deadlock
+between link cleanup and link setup, an RX skb leak on unbind); with it they
+pass. The tests and results are on the `ntb-transport-teardown` branch
+(`docs/transport-teardown.md` there).
+
+## 5. Linux: `ntb_transport` link does not come up after a late link cleanup
+
+Status: **RFC sent** 2026-12-06, "[RFC PATCH 0/3] NTB: ntb_transport: Lost
+link-up after a late link cleanup" (search lore.kernel.org/ntb for the
+title). An older race than the series above: the link cleanup queued at
+probe time can run after the peer's link-up, cancel or undo the link setup,
+or clear the scratchpads while the peer writes them; the link then stays
+down. Found with the qntb device; `t5-linkup-race` on the
+`ntb-transport-teardown` branch reproduces it, and a test-only delay of the
+cleanup work forces the order.

@@ -166,8 +166,9 @@ See [The QEMU device](qemu-device.md) for all properties.
 `run-vm.sh` takes these environment variables: `NTB_IMPL` (`qemu` or `ntbd`),
 `QNTB_OPTS` (extra device properties, e.g. `msi-fwd=off`), `KERNEL`,
 `INITRD` (another kernel or initramfs, e.g. a KASAN build), `KAPPEND` (extra
-kernel command line), `MEM`, and `NO_SHARE=1` (no 9p share; 9p blocks
-migration). `mkinitramfs.sh` takes `KBUILD` (kernel build directory) and
+kernel command line), `MEM`, `SMP` (vCPUs per guest, default 2), and
+`NO_SHARE=1` (no 9p share; 9p blocks migration). `mkinitramfs.sh` takes
+`KSRC` (kernel source tree), `KBUILD` (kernel build directory) and
 `INITRD_NAME`.
 
 The guest init reads `qntb.autorun=<test>` (a test from the share),

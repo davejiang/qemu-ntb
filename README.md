@@ -93,8 +93,11 @@ benchmark ([performance](docs/performance.md)).
 | Meshes | `run-mesh.sh` starts 2 to 6 VMs with a link between every two (one NTB device per peer, as with an NTB switch); ntb-lab runs pushseg and gridlane on three. |
 | Releases | Each release is built from source and tested between two VMs on GitHub Actions; the bundle and the image come from that build. |
 
-Found along the way: two Linux `ntb_tool` bugs (fixes sent) and a QEMU
-vfio-user migration bug (reported). See [Upstream notes](docs/UPSTREAM-NOTES.md).
+Found along the way: two Linux `ntb_tool` bugs (fixes reviewed on the NTB
+list), a QEMU vfio-user migration bug (fixed in QEMU master), and an
+`ntb_transport` race where the link does not come up (RFC on the NTB list).
+The device was also used to test a series of `ntb_transport` teardown fixes.
+See [Upstream notes](docs/UPSTREAM-NOTES.md).
 
 ## Without Docker
 
