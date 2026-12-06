@@ -33,6 +33,9 @@ one (`scripts/run-vm.sh` sets `fast-mw=on`); run the suite once more with
 | `p5-reconnect` | B's QEMU is killed and started again: the link goes down and up, spads work |
 | `p7-peer-stall` | B's QEMU is stopped with `SIGSTOP`: A notices within seconds, and the link returns after `SIGCONT` (QEMU device only) |
 
+Tests for upstream `ntb_transport` teardown bugs, which fail on unfixed
+kernels, are kept apart: see [ntb_transport teardown tests](transport-teardown.md).
+
 `scripts/run-migration.sh` checks that live migration is refused. It passes
 with the QEMU device. With `ntbd` it fails by design: QEMU 11.1.3 does not
 block migration for vfio-user devices (reported upstream, see

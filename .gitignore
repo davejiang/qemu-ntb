@@ -6,6 +6,7 @@ out/
 # Build output
 ntbd/ntbd
 tests/tools/tcpblast
+tests/tools/udpflood
 driver/*.o
 driver/*.ko
 driver/*.mod
