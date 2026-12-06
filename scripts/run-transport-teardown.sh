@@ -4,8 +4,10 @@
 # without the fixes; they are not part of run-all.sh. See
 # docs/transport-teardown.md.
 # Usage: scripts/run-transport-teardown.sh <test> [name=value ...]
-#   <test>: t1-debugfs-rebind, t2-mw-freed, t3-unbind-under-load, t4-churn
+#   <test>: t1-debugfs-rebind, t2-mw-freed, t3-unbind-under-load, t4-churn,
+#   t5-linkup-race
 #   name=value: rounds=N (t3, t4), procs=N, bytes=N (t3), variant=3a|3b (t2),
+#   maxdelay=MS, hog=N, ktrace=1 (t5),
 #   dma=1 (t3, t4: ntb_transport use_dma=1, with a check that the queue uses
 #   DMA; t3 then sends 1400-byte datagrams unless bytes= is given)
 # Environment: KERNEL, INITRD (the kernel under test; default: the qemu-ntb
@@ -28,8 +30,10 @@ for kv in "$@"; do
     case "$kv" in *=*) ;; *) echo "bad parameter '$kv' (name=value)" >&2; exit 2 ;; esac
     n="${kv%%=*}"; v="${kv#*=}"
     case "$n" in
-        rounds|procs|bytes)
-            case "$v" in ''|*[!0-9]*|0) echo "$n must be a positive number" >&2; exit 2 ;; esac ;;
+        rounds|procs|bytes|maxdelay|hog)
+            case "$n:$v" in hog:0|maxdelay:0) ;; *:|*:*[!0-9]*|*:0) echo "$n must be a positive number" >&2; exit 2 ;; esac ;;
+        ktrace)
+            case "$v" in 1) ;; *) echo "ktrace must be 1" >&2; exit 2 ;; esac ;;
         variant)
             case "$v" in 3a|3b) ;; *) echo "variant must be 3a or 3b" >&2; exit 2 ;; esac ;;
         dma)
@@ -96,7 +100,7 @@ WD=$!
 rc=$?
 kill "$WD" 2>/dev/null
 # Per-round files the tests leave next to the results
-for f in "$ROOT"/out/share/{bug,rounds,churn,mem,dma}-*.txt; do
+for f in "$ROOT"/out/share/{bug,rounds,churn,mem,dma,linkup,window,trace-*}*.txt; do
     [ -e "$f" ] && echo "=== $(basename "$f"): $f"
 done
 exit $rc

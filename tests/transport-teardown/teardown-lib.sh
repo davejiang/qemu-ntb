@@ -59,11 +59,60 @@ report_bug() {
     dmesg | grep -A 40 -m 1 -F "$first" > "$SHARE/bug-$ME.txt"
 }
 
+# ktrace=1: kprobe events on the link handshake
+# (ntb_transport works, qntb spads and link state) into the trace buffer;
+# ktrace_round clears it each round, ktrace_dump saves it on a failure.
+T=/sys/kernel/tracing
+ktrace_setup() {
+    [ -e "$SHARE/x-ktrace" ] || return 0
+    [ -e $T/kprobe_events ] || mount -t tracefs nodev $T
+    echo 8192 > $T/buffer_size_kb
+    echo mono > $T/trace_clock 2>/dev/null
+    for e in \
+        "p:nt/link_work ntb_transport:ntb_transport_link_work" \
+        "p:nt/qp_link_work ntb_transport:ntb_qp_link_work" \
+        "p:nt/event_cb ntb_transport:ntb_transport_event_callback" \
+        "p:nt/link_up ntb_transport:ntb_transport_link_up" \
+        "p:nt/link_cleanup ntb_transport:ntb_transport_link_cleanup" \
+        "p:nt/qp_link_cleanup ntb_transport:ntb_qp_link_cleanup" \
+        "p:nt/probe ntb_transport:ntb_transport_probe" \
+        "p:nt/free ntb_transport:ntb_transport_free" \
+        "p:nt/create_queue ntb_transport:ntb_transport_create_queue" \
+        "p:nt/free_queue ntb_transport:ntb_transport_free_queue" \
+        "r:q/link_is_up ntb_hw_qntb:qntb_link_is_up ret=\$retval:u64" \
+        "p:q/link_enable ntb_hw_qntb:qntb_link_enable" \
+        "p:q/link_disable ntb_hw_qntb:qntb_link_disable" \
+        "p:q/spad_read ntb_hw_qntb:qntb_spad_read sidx=%si:s32" \
+        "r:q/spad_read_ret ntb_hw_qntb:qntb_spad_read ret=\$retval:x32" \
+        "p:q/peer_spad_write ntb_hw_qntb:qntb_peer_spad_write sidx=%dx:s32 val=%cx:x32" \
+        "p:q/event_isr ntb_hw_qntb:qntb_event_isr" \
+        "p:q/dma_event ntb_hw_qntb:qntb_dma_event" \
+        "p:q/issue_pending ntb_hw_qntb:qntb_issue_pending" \
+        "p:q/dma_fail_ring ntb_hw_qntb:qntb_dma_fail_ring err=%si:u32" \
+        "p:nt/send_link_down ntb_transport:ntb_send_link_down" \
+        "p:nt/transport_link_down ntb_transport:ntb_transport_link_down" \
+        "p:nt/bus_remove ntb_transport:ntb_bus_remove"; do
+        echo "$e" >> $T/kprobe_events 2>/dev/null || log "note: kprobe not set: $e"
+    done
+    echo 1 > $T/events/nt/enable 2>/dev/null
+    echo 1 > $T/events/q/enable 2>/dev/null
+    echo 1 > $T/tracing_on
+    log "ktrace: $(grep -c . $T/kprobe_events) probes"
+    # the window detector needs these two
+    KTRACE_WINDOW=1
+    for e in nt/link_cleanup q/link_is_up; do
+        grep -qE "^[pr][0-9]*:$e " $T/kprobe_events || { KTRACE_WINDOW=0; log "note: ktrace: no $e probe, no window detection"; }
+    done
+}
+ktrace_round() { [ -e "$SHARE/x-ktrace" ] && echo > $T/trace; }
+ktrace_dump() { [ -e "$SHARE/x-ktrace" ] && cp $T/trace "$SHARE/trace-$ME-$1.txt"; }
+
 NTBDEV=""
 load_hw() {
     modprobe ntb && insmod $SHARE/ntb_hw_qntb.ko || { fail "loading ntb_hw_qntb"; return 1; }
     NTBDEV=$(ls /sys/bus/ntb/devices | head -n 1)
     [ -n "$NTBDEV" ] || { fail "no NTB device"; return 1; }
+    ktrace_setup
 }
 
 # The UDP load generator (t3, t4)

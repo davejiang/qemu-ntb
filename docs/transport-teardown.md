@@ -22,6 +22,7 @@ The tests run on two guests, a (10.99.0.1) and b (10.99.0.2), with
 | `t2-mw-freed` | patch 13 | a unloads `ntb_netdev` and `ntb_transport`; b keeps its QP and then unbinds `ntb_transport` (3b), or a sends a second link-down through `ntb_tool` (3a) | `variant=3b` (default) or `3a` |
 | `t3-unbind-under-load` | patches 10, 15 | b floods a with small UDP datagrams (`tests/tools/udpflood`) and unbinds `ntb_transport` after a random 0.3-3.2 s; repeated, stops at the first kernel report, logs memory per round | `rounds=50`, `procs=100`, `bytes=100`, `dma=1` |
 | `t4-churn` | patches 04-11, 15 | both sides load at random times and b unloads and reloads under traffic; every round must end with the carrier up and a working ping | `rounds=50`, `dma=1` |
+| `t5-linkup-race` | not in the series (see below) | a loads `ntb_transport`, b loads it 0 to `maxdelay` ms later; the link must come up within 10 s. `hog=N` runs N CPU-bound loops on a while it loads | `rounds=100`, `maxdelay=30`, `hog=0`, `ktrace=0` |
 
 `dma=1` loads `ntb_transport` with `use_dma=1` (the default is the CPU copy
 path) and checks each round that the queue uses DMA channels in both
@@ -102,7 +103,31 @@ use-after-free are still there, so patch 15 is the one that fixes them.
 
 In a few rounds, with and without the series, the transport link did not
 come up after both sides had loaded `ntb_transport`. That is a separate,
-older race, not caused by this series.
+older race, not caused by this series; `t5-linkup-race` targets it.
+
+### Lost link-up (t5)
+
+`ntb_transport_event_callback()` queues `link_cleanup` when the link is down
+and `link_work` when it is up. When a's probe sees the link down and b's
+link-up arrives before that cleanup has run, the cleanup either cancels the
+new `link_work` (`nt->link_is_up` is still false) or tears the new link down
+and clears the scratchpads b has already written; nothing sets the link up
+again. With `hog=4` the link did not come up in 3 of 115 rounds on
+ntb-next 0aa2e6bc39f1 and in 4 of 560 rounds with the series.
+
+A test-only change to `ntb_transport`,
+[`tests/transport-teardown/test-cleanup-delay.diff`](https://github.com/oguzhankynk/qemu-ntb/blob/ntb-transport-teardown/tests/transport-teardown/test-cleanup-delay.diff),
+adds a `test_cleanup_delay_ms` module parameter that delays the cleanup
+work (it applies to ntb-next with or without the series);
+`TRANSPORT_PARAMS=test_cleanup_delay_ms=200` forces the order. With
+`ktrace=1`, t5 records kprobe events of the link handshake (dumped to
+`trace-*.txt` when a round fails) and writes to `window-a.txt`, per round,
+whether the cleanup ran after the link-up event on a:
+
+| | Rounds | Cleanup after link-up | Link came up |
+|---|---|---|---|
+| the series | 30 | 10 | 0 (the 10 window rounds were the only failures) |
+| with the RFC "NTB: ntb_transport: Lost link-up after a late link cleanup" | 100 | 100 | 100 |
 
 ## Failure reports (without the series)
 
