@@ -37,6 +37,7 @@ while [ $r -lt $ROUNDS ]; do
     [ $rc = 2 ] && break
     if [ $rc != 0 ]; then
         fail "round $r: carrier still down after 30 s"
+        ktrace_dump "r$r"
         echo "round $r: carrier down; dmesg tail:" >> $SHARE/churn-$ME.txt
         dmesg | tail -n 20 >> $SHARE/churn-$ME.txt
         stop_run bug
@@ -52,6 +53,7 @@ while [ $r -lt $ROUNDS ]; do
     ip neigh flush dev $IF
     if ! ping -c 3 -W 3 $PIP > /tmp/ping.out 2>&1; then
         fail "round $r: ping $PIP"
+        ktrace_dump "r$r"
         { echo "round $r: my MAC $(cat $SYNC/mac-$ME), peer MAC $(cat $SYNC/mac-$PEER 2>/dev/null)"
           ip neigh show dev $IF; cat /tmp/ping.out
           echo "carrier $(cat /sys/class/net/$IF/carrier)"
@@ -67,6 +69,8 @@ while [ $r -lt $ROUNDS ]; do
     ok=$r
 done
 stop_udpflood
+# a stopped run: keep this side's kprobe trace too (ktrace=1)
+stopped && ktrace_dump end
 log "rounds completed: $ok of $ROUNDS"
 rounds_verdict $ok $ROUNDS
 stopped || barrier end 120
